@@ -168,10 +168,18 @@ def exclusive_audio_options(on, device, platform=None):
     if platform == "win32":
         return {"audio_exclusive": "yes" if on else "no"}
     if not on:
-        return {"audio_exclusive": "no", "audio_device": "auto"}
+        return {"audio_exclusive": "no", "audio_device": "auto", "audio_format": "no"}
     if device:
-        return {"audio_exclusive": "no", "audio_device": device}
-    return {"audio_exclusive": "yes", "audio_device": "auto"}
+        return {"audio_exclusive": "no", "audio_device": device, "audio_format": direct_audio_format(device)}
+    return {"audio_exclusive": "yes", "audio_device": "auto", "audio_format": "no"}
+
+
+def direct_audio_format(device):
+    """Sample format for a direct ALSA device. HDMI gets 32-bit frames: some HDMI ports refuse 16-bit
+    stereo outright (found 2026-11-26 on an Intel Haswell HDMI codec, Linux 7.0: S16_LE 2ch failed with
+    an I/O error at any buffer size and playback froze at 0:00, while S32_LE 2ch worked). 16/24-bit
+    sound sits unchanged in the upper bits, so this stays bit-perfect. "no" = mpv chooses (default)."""
+    return "s32" if str(device or "").startswith("alsa/hdmi:") else "no"
 
 
 def audio_output_failed(player):

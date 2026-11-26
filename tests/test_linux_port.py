@@ -196,7 +196,22 @@ def test_exclusive_audio_options_per_system():
     assert "audio_exclusive" not in o and "audio_device" not in o                    # off: mpv's defaults
     assert o["ytdl"] == "no" and o["config"] == "no" and o["load_scripts"] == "no"      # still offline
     assert player.exclusive_audio_options(False, "alsa/hdmi:x", "linux") == {"audio_exclusive": "no",
-                                                                            "audio_device": "auto"}
+                                                                            "audio_device": "auto",
+                                                                            "audio_format": "no"}
+
+
+def test_direct_hdmi_uses_32_bit_frames():
+    # 8.3.1: an Intel HDMI port refused 16-bit stereo (froze at 0:00); 32-bit frames carry it unchanged.
+    from almp import player
+    env = {}
+    o = player.mpv_options(1, audio_exclusive=True, platform="linux", environ=env, proc_version="Linux 7.0",
+                           audio_device="alsa/hdmi:CARD=HDMI,DEV=0")
+    assert o["audio_format"] == "s32" and o["audio_device"] == "alsa/hdmi:CARD=HDMI,DEV=0"
+    for dev in ("alsa/front:CARD=PCH,DEV=0", "alsa/hw:CARD=Dac,DEV=0", "alsa/iec958:CARD=PCH,DEV=0"):
+        assert player.exclusive_audio_options(True, dev, "linux")["audio_format"] == "no"   # unchanged
+    assert player.exclusive_audio_options(True, "", "linux")["audio_format"] == "no"        # PipeWire
+    assert "audio_format" not in player.exclusive_audio_options(True, "", "win32")          # Windows untouched
+    assert "audio_format" not in player.mpv_options(1, platform="linux", environ=env, proc_version="Linux 7.0")
 
 
 def test_exclusive_devices_are_the_direct_ones():
