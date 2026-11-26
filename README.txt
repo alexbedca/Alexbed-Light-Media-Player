@@ -1,7 +1,7 @@
 ====================================================================
                   ALEXBED LIGHT MEDIA PLAYER (ALMP)
 ====================================================================
-Version:       v8.3.0
+Version:       v8.3.1
 Developer:     Alexander Bediako
 Contact:       alexbedgh@gmail.com
 Website:       https://github.com/alexbedca/Alexbed-Light-Media-Player

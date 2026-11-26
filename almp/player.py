@@ -168,18 +168,23 @@ def exclusive_audio_options(on, device, platform=None):
     if platform == "win32":
         return {"audio_exclusive": "yes" if on else "no"}
     if not on:
-        return {"audio_exclusive": "no", "audio_device": "auto", "audio_format": "no"}
+        return {"audio_exclusive": "no", "audio_device": "auto"}
     if device:
-        return {"audio_exclusive": "no", "audio_device": device, "audio_format": direct_audio_format(device)}
-    return {"audio_exclusive": "yes", "audio_device": "auto", "audio_format": "no"}
+        opts = {"audio_exclusive": "no", "audio_device": device}
+        if is_hdmi_device(device):
+            opts["audio_format"] = "s32"
+        return opts
+    return {"audio_exclusive": "yes", "audio_device": "auto"}
 
 
-def direct_audio_format(device):
-    """Sample format for a direct ALSA device. HDMI gets 32-bit frames: some HDMI ports refuse 16-bit
-    stereo outright (found 2026-11-26 on an Intel Haswell HDMI codec, Linux 7.0: S16_LE 2ch failed with
-    an I/O error at any buffer size and playback froze at 0:00, while S32_LE 2ch worked). 16/24-bit
-    sound sits unchanged in the upper bits, so this stays bit-perfect. "no" = mpv chooses (default)."""
-    return "s32" if str(device or "").startswith("alsa/hdmi:") else "no"
+def is_hdmi_device(device):
+    """Direct HDMI devices get 32-bit frames (audio-format=s32): some HDMI ports refuse 16-bit stereo
+    outright (found 2026-11-26 on an Intel Haswell HDMI codec, Linux 7.0: S16_LE 2ch failed with an I/O
+    error at any buffer size and playback froze at 0:00, while S32_LE 2ch worked). 16/24-bit sound sits
+    unchanged in the upper bits, so this stays bit-perfect. Only "s32" is ever sent: mpv 0.37 refuses
+    "no"/"auto" for audio-format, so a later switch away keeps s32 until ALMP restarts (harmless: lossless,
+    and ALSA/PipeWire take it or mpv picks the device's own format)."""
+    return str(device or "").startswith("alsa/hdmi:")
 
 
 def audio_output_failed(player):

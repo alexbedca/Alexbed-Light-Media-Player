@@ -196,8 +196,7 @@ def test_exclusive_audio_options_per_system():
     assert "audio_exclusive" not in o and "audio_device" not in o                    # off: mpv's defaults
     assert o["ytdl"] == "no" and o["config"] == "no" and o["load_scripts"] == "no"      # still offline
     assert player.exclusive_audio_options(False, "alsa/hdmi:x", "linux") == {"audio_exclusive": "no",
-                                                                            "audio_device": "auto",
-                                                                            "audio_format": "no"}
+                                                                            "audio_device": "auto"}
 
 
 def test_direct_hdmi_uses_32_bit_frames():
@@ -207,11 +206,37 @@ def test_direct_hdmi_uses_32_bit_frames():
     o = player.mpv_options(1, audio_exclusive=True, platform="linux", environ=env, proc_version="Linux 7.0",
                            audio_device="alsa/hdmi:CARD=HDMI,DEV=0")
     assert o["audio_format"] == "s32" and o["audio_device"] == "alsa/hdmi:CARD=HDMI,DEV=0"
-    for dev in ("alsa/front:CARD=PCH,DEV=0", "alsa/hw:CARD=Dac,DEV=0", "alsa/iec958:CARD=PCH,DEV=0"):
-        assert player.exclusive_audio_options(True, dev, "linux")["audio_format"] == "no"   # unchanged
-    assert player.exclusive_audio_options(True, "", "linux")["audio_format"] == "no"        # PipeWire
+    for dev in ("alsa/front:CARD=PCH,DEV=0", "alsa/hw:CARD=Dac,DEV=0", "alsa/iec958:CARD=PCH,DEV=0", ""):
+        assert "audio_format" not in player.exclusive_audio_options(True, dev, "linux")   # mpv chooses
+    assert "audio_format" not in player.exclusive_audio_options(False, "alsa/hdmi:x", "linux")
     assert "audio_format" not in player.exclusive_audio_options(True, "", "win32")          # Windows untouched
     assert "audio_format" not in player.mpv_options(1, platform="linux", environ=env, proc_version="Linux 7.0")
+
+
+def test_audio_format_is_never_a_value_mpv_refuses():
+    # 8.3.1 test build: mpv 0.37 refused audio-format "no" (option error -7, property -9), so with
+    # Exclusive audio through PipeWire mpv did not start at all. Only real formats may be sent.
+    from almp import player
+    for on in (True, False):
+        for dev in ("", "alsa/hdmi:CARD=HDMI,DEV=0", "alsa/front:CARD=PCH,DEV=0", "alsa/hw:CARD=Dac,DEV=0"):
+            for plat in ("linux", "win32"):
+                fmt = player.exclusive_audio_options(on, dev, plat).get("audio_format")
+                assert fmt in (None, "s32"), (on, dev, plat, fmt)
+
+
+def test_real_mpv_accepts_the_exclusive_options():
+    # Feed the options to the real engine (skipped where libmpv is not available).
+    from almp import player
+    if player.mpv is None or not hasattr(player.mpv, "MPV"):
+        pytest.skip("libmpv not available (or replaced by the test stub)")
+    for dev in ("", "alsa/hdmi:CARD=HDMI,DEV=0", "alsa/front:CARD=PCH,DEV=0"):
+        opts = player.exclusive_audio_options(True, dev, "linux")
+        m = player.mpv.MPV(vo="null", ao="null", config="no", **opts)
+        try:
+            if "audio_format" in opts:
+                assert m.audio_format == "s32"
+        finally:
+            m.terminate()
 
 
 def test_exclusive_devices_are_the_direct_ones():

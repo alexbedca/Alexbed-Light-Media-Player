@@ -17,7 +17,10 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.3.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.3.1 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+
+**New in 8.3.1 (Linux):** Exclusive audio straight to an HDMI output no longer freezes at 0:00 with
+16-bit stereo sound on PCs whose HDMI port refuses it. See the [release notes](docs/release-notes/v8.3.1.md).
 
 **New in 8.3.0: ALMP for Linux.** A portable download for Linux Mint 22, Ubuntu 24.04, Debian 13 and newer:
 unpack and run, nothing to install. See [Download and run (Linux)](#download-and-run-linux) and the
