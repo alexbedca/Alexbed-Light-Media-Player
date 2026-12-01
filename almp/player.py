@@ -191,6 +191,62 @@ def is_hdmi_device(device):
 STALL_SECONDS = 4
 
 
+class OutputWatch:
+    """Linux safety net for Exclusive audio (8.5.0). Fed every 250 ms while ALMP should be playing; says when
+    the sound output is not really working, in any of the three ways seen on real PCs and VMs:
+      * "stuck"  - the clock stands still for STALL_SECONDS (stuck PipeWire output)
+      * "no_ao"  - no sound output for NO_AO_SECONDS while the file has sound (mpv keeps retrying it)
+      * "drift"  - the clock runs more than 25% too fast or too slow for DRIFT_SECONDS (no device to keep
+                   time: seen at 1.6x and 0.45x while another program played)
+    A seek (a jump of more than 1.5 s between two looks) or a pause starts the measuring again."""
+
+    NO_AO_SECONDS = 2.0
+    DRIFT_SECONDS = 4.0
+    DRIFT_LIMIT = 0.25
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._last = None            # (now, pos) of the previous look
+        self._still_since = None
+        self._no_ao_since = None
+        self._base = None            # (now, pos) where the drift measuring started
+
+    def feed(self, now, pos, speed=1.0, ao_present=True, has_audio=True):
+        if speed != getattr(self, "_speed", speed):
+            self._base = None                                  # speed changed: measure again
+        self._speed = speed
+        if self._last is not None:
+            dt, dp = now - self._last[0], pos - self._last[1]
+            if dp < -0.05 or dp > max(1.5, 3 * dt * max(speed, 0.1)):
+                self._base = self._still_since = None          # a seek: measure again from here
+        self._last = (now, pos)
+        if has_audio and not ao_present:
+            if self._no_ao_since is None:
+                self._no_ao_since = now
+            elif now - self._no_ao_since >= self.NO_AO_SECONDS:
+                self.reset()
+                return "no_ao"
+        else:
+            self._no_ao_since = None
+        if self._still_since is None or abs(pos - self._still_pos) > 0.01:
+            self._still_since, self._still_pos = now, pos
+        elif now - self._still_since >= STALL_SECONDS:
+            self.reset()
+            return "stuck"
+        if self._base is None:
+            self._base = (now, pos)
+        elif now - self._base[0] >= self.DRIFT_SECONDS:
+            wall = (now - self._base[0]) * max(speed, 0.1)
+            ratio = (pos - self._base[1]) / wall
+            self._base = (now, pos)
+            if pos > 0.5 and abs(ratio - 1.0) > self.DRIFT_LIMIT and abs(ratio) > 0.01:
+                self.reset()
+                return "drift"
+        return None
+
+
 def audio_fallback_step(stage, device):
     """Next step when Exclusive audio's output could not be opened (Linux). stage: 0 = as chosen,
     1 = PipeWire (exclusive), 2 = PipeWire shared (normal sound). Returns (new stage, mpv options, label

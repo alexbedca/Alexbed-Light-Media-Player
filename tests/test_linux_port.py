@@ -1019,10 +1019,12 @@ def test_stuck_clock_triggers_the_fallback(win, monkeypatch):  # noqa: F811
     win.player.pause = False
     win.player.seeking = False
     win.player.paused_for_cache = False
+    win.player.current_ao = "pipewire"
+    from almp.player import STALL_SECONDS
     clock = [100.0]
     monkeypatch.setattr(ui.time, "monotonic", lambda: clock[0])
     win._check_stall(0.0)
-    clock[0] += ui.STALL_SECONDS - 0.5
+    clock[0] += STALL_SECONDS - 0.5
     win._check_stall(0.0)
     assert win._audio_fallback_stage == 0             # not yet
     clock[0] += 1.0
@@ -1057,3 +1059,30 @@ def test_backspace_in_fullscreen_leaves_it_but_still_deletes_in_search(win, monk
     app.sendEvent(win.search_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace,
                                               Qt.KeyboardModifier.NoModifier))
     assert win.search_edit.text() == "ab"
+
+
+def test_output_watch_catches_drift_and_missing_output_but_not_seeks():
+    from almp.player import OutputWatch
+
+    def run(watch, steps, rate=1.0, ao=True, has_audio=True, start=10.0, jump_at=None):
+        t, pos = 0.0, start
+        for i in range(steps):
+            t += 0.25
+            pos += 0.25 * rate
+            if jump_at is not None and i == jump_at:
+                pos += 60                                  # the user seeks a minute ahead
+            r = watch.feed(t, pos, 1.0, ao, has_audio)
+            if r:
+                return r, t
+        return None, t
+
+    assert run(OutputWatch(), 80)[0] is None                       # normal: 20 s, nothing
+    assert run(OutputWatch(), 80, rate=1.6)[0] == "drift"          # seen in the Debian VM
+    assert run(OutputWatch(), 80, rate=0.45)[0] == "drift"         # seen in the Ubuntu VM
+    assert run(OutputWatch(), 80, rate=1.1)[0] is None             # small differences are fine
+    reason, t = run(OutputWatch(), 80, ao=False)
+    assert reason == "no_ao" and t <= 2.5                         # no sound output for 2 s
+    assert run(OutputWatch(), 80, ao=False, has_audio=False)[0] is None   # a video without sound
+    assert run(OutputWatch(), 80, jump_at=20)[0] is None           # a seek is not "drift"
+    reason, _t = run(OutputWatch(), 80, rate=0.0)
+    assert reason == "stuck"

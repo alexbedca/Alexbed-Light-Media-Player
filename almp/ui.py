@@ -126,11 +126,12 @@ from .player import (
     SCALER_KEYS,
     SHADER_FOLDER,
     SOUND_PRESET_FILTERS,
-    STALL_SECONDS,
     VIDEO_SIZE_NAMES,
+    OutputWatch,
     apply_user_shaders,
     audio_fallback_step,
     audio_format_text,
+    audio_output_failed,
     enhance_shaders,
     exclusive_audio_options,
     exclusive_devices,
@@ -296,7 +297,7 @@ class MediaWindow(QMainWindow):
         self._audio_fallback_stage = 0
         self._audio_fallback_confirm = False
         self._audio_fallback_label = ""
-        self._stall_last_pos = self._stall_since = None
+        self._output_watch = OutputWatch()
         # 8.5.0: A-B repeat (seconds) and the chapters of the file that is playing
         self._ab_a = self._ab_b = None
         self._chapters_for, self._chapter_times, self._duration_for_marks = None, [], 0
@@ -1017,7 +1018,7 @@ class MediaWindow(QMainWindow):
         self._audio_fallback_replay = self.current_path
         self._audio_fallback_label = label
         self._audio_fallback_confirm = True
-        self._stall_since = None
+        self._output_watch.reset()
         self._status(f"The chosen sound output is busy or cannot play this file: trying {label}…",
                      announce=True)
 
@@ -1029,27 +1030,26 @@ class MediaWindow(QMainWindow):
                          "Settings > Music > Exclusive audio sets it back.", announce=True)
 
     def _check_stall(self, current_time):
-        """Linux safety net: playing, not paused or seeking, but the clock has not moved for 3 s (seen on a
-        real PC with a stuck PipeWire output). Treat it like an output that could not be opened."""
+        """Linux safety net for Exclusive audio: the clock stands still, there is no sound output, or the
+        clock runs at the wrong speed (see OutputWatch). Treat it like an output that could not be opened."""
+        watch = self._output_watch
         if not sys.platform.startswith("linux") or not self.settings["audio_exclusive"] or not self.player:
-            self._stall_since = None
+            watch.reset()
             return
         try:
-            moving_possible = not (self.player.pause or self.player.idle_active or self.player.seeking
-                                   or self.player.paused_for_cache)
+            p = self.player
+            moving_possible = not (p.pause or p.idle_active or p.seeking or p.paused_for_cache)
+            speed = float(getattr(p, "speed", 1.0) or 1.0)
+            ao = bool(getattr(p, "current_ao", None)) if moving_possible else True
+            has_audio = True if ao else audio_output_failed(p)     # track list only read when needed
         except Exception:          # noqa: BLE001 - mpv between files
             moving_possible = False
-        now = time.monotonic()
-        last = getattr(self, "_stall_last_pos", None)
         if not moving_possible:
-            self._stall_last_pos = self._stall_since = None
+            watch.reset()
             return
-        if last is None or abs(current_time - last) > 0.01 or getattr(self, "_stall_since", None) is None:
-            self._stall_last_pos, self._stall_since = current_time, now
-            return
-        if now - self._stall_since >= STALL_SECONDS:
-            self._stall_last_pos = self._stall_since = None
-            log.warning("Playback clock stuck at %.1f s for %d s", current_time, STALL_SECONDS)
+        reason = watch.feed(time.monotonic(), current_time, speed, ao, has_audio)
+        if reason:
+            log.warning("Exclusive audio output not working (%s) at %.1f s", reason, current_time)
             self._check_exclusive_output()
 
     def set_upscaling(self, level):
