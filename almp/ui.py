@@ -79,6 +79,7 @@ from .logic import (
     SLEEP_CLOSE,
     SLEEP_PAUSE,
     SPEED_CHOICES,
+    SUBTITLE_FILTER,
     SYNC_PROPERTIES,
     MediaCommandFilter,
     ab_loop_next,
@@ -90,6 +91,7 @@ from .logic import (
     decide_after_track_end,
     extend_sleep_ms,
     fmt_time,
+    local_subtitle_file,
     next_from_queue,
     next_loop_mode,
     parse_speed,
@@ -1537,7 +1539,7 @@ class MediaWindow(QMainWindow):
             sub_menu.addSeparator()
         else:
             add_choice(sub_menu, "Show subtitles", show, lambda: self.set_show_subtitles(not show))
-        sub_menu.addAction("Load subtitle file...", self.load_external_subtitle)
+        sub_menu.addAction("Load subtitle file...", lambda: self.load_external_subtitle())
         sub_menu.addAction("Subtitle size and box (Settings)...", self.show_settings)
 
     def show_context_menu(self, pos):
@@ -1821,20 +1823,30 @@ class MediaWindow(QMainWindow):
             except Exception:          # noqa: BLE001
                 log.warning("Failed to set %s to %r", prop, value, exc_info=True)
 
-    def load_external_subtitle(self):
+    def load_external_subtitle(self, fname=None):
+        """Video menu > Subtitles > Load subtitle file... (.srt .ass .vtt): local files only (8.6.0)."""
         if not self.player or self.player.idle_active:
-            return
-        with self._modal():
-            fname, _ = QFileDialog.getOpenFileName(self, "Load Subtitle", "", "Subtitles (*.srt *.ass *.vtt *.ssa *.sub)")
-        if fname:
-            try:
-                self.player.sub_add(fname)
-                self.set_show_subtitles(True, announce=False)
-                self._status(f"Subtitle loaded: {Path(fname).name}")
-            except Exception as e:          # noqa: BLE001
-                log.exception("Could not load subtitle %s", fname)
-                with self._modal():
-                    QMessageBox.warning(self, "Subtitle Error", f"Could not load subtitle:\n{e}")
+            return False
+        if fname is None:
+            start = os.path.dirname(self.current_path) if self.current_path else ""
+            with self._modal():
+                fname, _ = QFileDialog.getOpenFileName(self, "Load subtitle file", start, SUBTITLE_FILTER)
+        if not fname:
+            return False
+        if not local_subtitle_file(fname):
+            self._status("Only subtitle files on this PC or a network drive can be loaded "
+                         "(.srt, .ass, .ssa, .vtt, .sub).", announce=True)
+            return False
+        try:
+            self.player.sub_add(fname)
+            self.set_show_subtitles(True, announce=False)
+            self._status(f"Subtitle loaded: {Path(fname).name}")
+            return True
+        except Exception as e:          # noqa: BLE001
+            log.exception("Could not load subtitle %s", fname)
+            with self._modal():
+                QMessageBox.warning(self, "Subtitle Error", f"Could not load subtitle:\n{e}")
+            return False
 
     def take_snapshot(self):
         if not self.player or self.player.idle_active or not self.current_path:

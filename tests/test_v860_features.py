@@ -255,3 +255,60 @@ def test_sync_menu_in_the_video_menu(win, monkeypatch):  # noqa: F811
     assert "Audio and subtitle sync" in texts
     assert "  Sound later (+0.1 s)" in texts and "  Reset sound sync  (now -0.1 s)" in texts
     assert "  Subtitles earlier (-0.1 s)" in texts and "  Reset subtitle sync" in texts
+
+
+# ------------------------------------------------------------------ 6. load subtitle file
+
+def test_only_local_subtitle_files(tmp_path):
+    from almp.logic import local_subtitle_file
+    srt = tmp_path / "film.srt"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+    assert local_subtitle_file(str(srt))
+    assert local_subtitle_file(r"\\nas\films\film.ass", isfile=lambda p: True)       # network drive: fine
+    assert not local_subtitle_file("https://example.com/film.srt", isfile=lambda p: True)
+    assert not local_subtitle_file("http:film.srt", isfile=lambda p: True)
+    assert not local_subtitle_file("ytdl://x.vtt", isfile=lambda p: True)
+    assert not local_subtitle_file(str(tmp_path / "missing.srt"))
+    assert not local_subtitle_file(str(tmp_path / "notes.txt"), isfile=lambda p: True)
+    assert not local_subtitle_file(None) and not local_subtitle_file("")
+
+
+@qt
+def test_load_subtitle_file_adds_it_and_refuses_addresses(win, monkeypatch, tmp_path):  # noqa: F811
+    _video(win, monkeypatch)
+    added = []
+    monkeypatch.setattr(win.player, "sub_add", lambda f: added.append(f))
+    srt = tmp_path / "film.vtt"
+    srt.write_text("WEBVTT\n", encoding="utf-8")
+    assert win.load_external_subtitle(str(srt)) is True and added == [str(srt)]
+    assert "Subtitle loaded: film.vtt" in win.status_label.text()
+    assert win.load_external_subtitle("https://example.com/a.srt") is False and len(added) == 1
+    assert "Only subtitle files on this PC" in win.status_label.text()
+
+
+@qt
+def test_load_subtitle_is_in_the_video_menu(win, monkeypatch):  # noqa: F811
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QMenu
+    shown = []
+    monkeypatch.setattr(QMenu, "popup", lambda self, *a: shown.append(self))
+    _video(win, monkeypatch)
+    win.show_video_menu(QPoint(5, 5))
+    assert "  Load subtitle file..." in _menu_texts(shown[-1])
+
+
+@qt
+def test_load_subtitle_menu_item_opens_the_file_dialog(win, monkeypatch, tmp_path):  # noqa: F811
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QFileDialog, QMenu
+    shown, asked, added = [], [], []
+    monkeypatch.setattr(QMenu, "popup", lambda self, *a: shown.append(self))
+    srt = tmp_path / "film.srt"
+    srt.write_text("1\n", encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (asked.append(a) or (str(srt), "")))
+    _video(win, monkeypatch, "/v/film.mkv")
+    monkeypatch.setattr(win.player, "sub_add", lambda f: added.append(f))
+    win.show_video_menu(QPoint(5, 5))
+    subs = [a for a in shown[-1].actions() if a.text() == "Subtitles"][0].menu()
+    [a for a in subs.actions() if a.text() == "Load subtitle file..."][0].trigger()
+    assert asked and asked[0][2].replace("\\", "/") == "/v" and added == [str(srt)]

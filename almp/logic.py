@@ -391,3 +391,21 @@ def sync_text(kind, value):
     if not value:
         return f"{what[0]} sync: 0.0 s (as in the file)"
     return f"{what[0]} sync: {value:+.1f} s ({what[1]} {'later' if value > 0 else 'earlier'})"
+
+
+# ------------------------------------------------------------------ 8.6.0: subtitle files
+SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt", ".sub")
+SUBTITLE_FILTER = "Subtitles (*.srt *.ass *.ssa *.vtt *.sub)"
+
+
+def local_subtitle_file(path, isfile=None):
+    """True for a subtitle file on this PC or a network drive. Never a web address: mpv would download
+    it, and ALMP never connects to the internet."""
+    import os
+    isfile = os.path.isfile if isfile is None else isfile
+    if not path or not isinstance(path, str):
+        return False
+    low = path.strip().lower()
+    if "://" in low or low.startswith(("http:", "https:", "ftp:", "data:", "memory:")):
+        return False
+    return low.endswith(SUBTITLE_EXTENSIONS) and bool(isfile(path))
