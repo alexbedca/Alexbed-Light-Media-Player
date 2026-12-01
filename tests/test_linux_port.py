@@ -1119,3 +1119,32 @@ def test_output_watch_catches_a_racing_clock_and_a_flickering_output():
             w.mark_seek(t)
             pos += 60
         assert w.feed(t, pos, 1.0) is None
+
+
+@qt
+def test_a_file_that_never_starts_triggers_the_fallback(win, monkeypatch):  # noqa: F811
+    # Media PC, 8.5.0 test: another program played, the film sat at 00:00 before its first picture (mpv
+    # "loading"), and the output watch never ran. Now: 7 s at 0 while not paused -> next fallback step.
+    from almp import ui
+    from almp.player import START_STUCK_SECONDS
+    monkeypatch.setattr(sys, "platform", "linux")
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = ""
+    win.player.idle_active = False
+    win.player.pause = False
+    win.player.seeking = True                          # mpv still loading
+    clock = [50.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: clock[0])
+    win._check_stall(0.0)
+    clock[0] += START_STUCK_SECONDS - 1
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 0
+    clock[0] += 1.5
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 2 and win.player.props["audio-exclusive"] == "no"
+    win.player.pause = True                            # paused by the user at 00:00: never "stuck"
+    win._audio_fallback_stage = 0
+    clock[0] += 60
+    win._check_stall(0.0)
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 0

@@ -126,6 +126,7 @@ from .player import (
     SCALER_KEYS,
     SHADER_FOLDER,
     SOUND_PRESET_FILTERS,
+    START_STUCK_SECONDS,
     VIDEO_SIZE_NAMES,
     OutputWatch,
     apply_user_shaders,
@@ -298,6 +299,7 @@ class MediaWindow(QMainWindow):
         self._audio_fallback_confirm = False
         self._audio_fallback_label = ""
         self._output_watch = OutputWatch()
+        self._start_stuck_since = None
         # 8.5.0: A-B repeat (seconds) and the chapters of the file that is playing
         self._ab_a = self._ab_b = None
         self._chapters_for, self._chapter_times, self._duration_for_marks = None, [], 0
@@ -1036,6 +1038,24 @@ class MediaWindow(QMainWindow):
         watch = self._output_watch
         if not sys.platform.startswith("linux") or not self.settings["audio_exclusive"] or not self.player:
             watch.reset()
+            self._start_stuck_since = None
+            return
+        # A file that never STARTS (found on the Media PC, 8.5.0 test: another program played, mpv waited at
+        # 00:00 before the first picture with "seeking"/loading set, so the check below never ran). Only
+        # needs: not paused by the user, a file loaded, clock still at 0 for START_STUCK_SECONDS.
+        try:
+            waiting = not self.player.pause and not self.player.idle_active and (current_time or 0) < 0.05
+        except Exception:          # noqa: BLE001
+            waiting = False
+        now = time.monotonic()
+        if not waiting:
+            self._start_stuck_since = None
+        elif self._start_stuck_since is None:
+            self._start_stuck_since = now
+        elif now - self._start_stuck_since >= START_STUCK_SECONDS:
+            self._start_stuck_since = None
+            log.warning("Exclusive audio output not working (did not start) after %d s", START_STUCK_SECONDS)
+            self._check_exclusive_output()
             return
         try:
             p = self.player
@@ -3663,6 +3683,7 @@ class MediaWindow(QMainWindow):
         self._last_tick_key = None
         self._clear_ab_loop()                     # a new file starts without A-B repeat
         self._output_watch.reset()                # and the output watch measures afresh
+        self._start_stuck_since = None
         self._chapters_for, self._chapter_times = None, []
         self.progress_slider.set_marks(())
 
