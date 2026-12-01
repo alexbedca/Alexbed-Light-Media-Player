@@ -313,9 +313,16 @@ class SettingsDialog(QDialog):
         # --- Look and size ---
         lay.addWidget(_section("Look and size"))
         self.hc = QCheckBox("High contrast (black, white and yellow)")
-        self.hc.setChecked(bool(s["high_contrast"]))
+        self.hc.setChecked(bool(getattr(win, "_high_contrast", s["high_contrast"])))
         self.hc.toggled.connect(win.set_high_contrast)
         lay.addWidget(self.hc)
+        if not IS_LINUX:
+            self.follow_contrast = QCheckBox("Also turn it on when a Windows Contrast theme is on")
+            self.follow_contrast.setChecked(bool(s.get("follow_system_contrast", True)))
+            self.follow_contrast.setToolTip("Windows Settings > Accessibility > Contrast themes. ALMP then starts in "
+                                            "high contrast too.\nTurn this off to choose ALMP's look yourself.")
+            self.follow_contrast.toggled.connect(win.set_follow_system_contrast)
+            lay.addWidget(self.follow_contrast)
         row = QHBoxLayout()
         lbl = QLabel("Interface size:")
         self.scale = QComboBox()

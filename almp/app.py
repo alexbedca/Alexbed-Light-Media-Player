@@ -30,7 +30,13 @@ from .paths import (
     legacy_log_dir,
     legacy_settings_dir,
 )
-from .settings import effective_settings, load_settings, migrate_settings_file, remove_legacy_history_files
+from .settings import (
+    effective_settings,
+    load_settings,
+    migrate_settings_file,
+    remove_legacy_history_files,
+    wanted_high_contrast,
+)
 
 # --- Linux: embed mpv through X11 ---
 FORCED_XCB = False
@@ -257,7 +263,7 @@ def main(argv=None):
 
     from .theme import stylesheet
     settings = migrate_settings_file()
-    app.setStyleSheet(stylesheet(bool(settings["high_contrast"])))
+    app.setStyleSheet(stylesheet(wanted_high_contrast(settings, pw.system_high_contrast())))
 
     icon_path = get_app_icon_path()
     if icon_path:

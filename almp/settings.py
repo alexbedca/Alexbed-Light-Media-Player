@@ -82,7 +82,15 @@ DEFAULTS = {
                                    # with a partly tagged library it makes the tagged albums quieter
     "sound_preset": "off",         # v8.5.0: off / bass / voice / night (never with Exclusive audio)
     "restore_playlist": False,     # v8.5.0: opt-in: reload the last playlist after the window is up
+    "follow_system_contrast": True,  # v8.5.0: Windows Contrast theme on -> ALMP's high contrast too
 }
+
+
+def wanted_high_contrast(settings, system_on):
+    """ALMP's own choice, or Windows' Contrast theme when "follow" is on (8.5.0). Only the user's own
+    choice is ever saved, so turning the Windows theme off again brings ALMP back as it was."""
+    return bool(settings.get("high_contrast")) or (bool(settings.get("follow_system_contrast", True))
+                                                   and bool(system_on))
 
 
 LAST_PLAYLIST_NAME = "last-playlist.m3u8"     # 8.5.0: only written when "Restore last playlist" is on
@@ -238,6 +246,7 @@ def effective_settings(raw):
     sp = raw.get("sound_preset", "off")
     out["sound_preset"] = sp if sp in {v for _l, v in SOUND_PRESET_CHOICES} else "off"
     out["restore_playlist"] = _as_bool(raw.get("restore_playlist", False), False)
+    out["follow_system_contrast"] = _as_bool(raw.get("follow_system_contrast", True), True)
     return out
 
 

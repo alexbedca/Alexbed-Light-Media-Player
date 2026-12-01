@@ -42,6 +42,28 @@ FOF_WANTNUKEWARNING = 0x4000
 DELETE_OK, DELETE_CANCELLED, DELETE_FAILED = "ok", "cancelled", "failed"
 
 
+SPI_GETHIGHCONTRAST = 0x0042
+HCF_HIGHCONTRASTON = 0x00000001
+
+
+def system_high_contrast():
+    """True when a Windows Contrast theme (Settings > Accessibility > Contrast themes) is on.
+    Off Windows, or if the call fails: False."""
+    if sys.platform != "win32" or ctypes is None:
+        return False
+    try:
+        class HIGHCONTRASTW(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD),
+                        ("lpszDefaultScheme", wintypes.LPWSTR)]
+        hc = HIGHCONTRASTW()
+        hc.cbSize = ctypes.sizeof(HIGHCONTRASTW)
+        ok = ctypes.windll.user32.SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, ctypes.byref(hc), 0)
+        return bool(ok) and bool(hc.dwFlags & HCF_HIGHCONTRASTON)
+    except Exception:          # noqa: BLE001 - never let this stop ALMP from starting
+        log.debug("Could not read the Windows contrast setting", exc_info=True)
+        return False
+
+
 def bin_name(platform=None):
     """What the user calls the place deleted files go: 'Recycle Bin' on Windows, 'Trash' on Linux."""
     return "Trash" if platform_linux.is_linux(platform) else "Recycle Bin"

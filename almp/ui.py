@@ -164,6 +164,7 @@ from .settings import (
     save_settings,
     settings_to_save,
     update_settings,
+    wanted_high_contrast,
 )
 from .smtc import WindowsMediaControls, previous_start_crashed
 from .store import PlaylistStore
@@ -217,7 +218,8 @@ class MediaWindow(QMainWindow):
         self._play_started = 0.0
         self._playlist_ended = False
         self._stopped_by_sleep = False
-        self._high_contrast = bool(self.settings["high_contrast"])
+        # 8.5.0: a Windows Contrast theme also turns on ALMP's high contrast (not saved; see Settings)
+        self._high_contrast = wanted_high_contrast(self.settings, pw.system_high_contrast())
         self._video_size = self.settings["video_size"]
         self._sleep_minutes = 0
         self._sleep_action = SLEEP_PAUSE
@@ -2320,6 +2322,17 @@ class MediaWindow(QMainWindow):
         self._bar_widths = None                 # borders changed: measure again
         QTimer.singleShot(0, self._update_bar_mode)
         self._status("High contrast theme is on." if enabled else "High contrast theme is off.", announce=True)
+
+    def set_follow_system_contrast(self, on):
+        """Settings: follow a Windows Contrast theme (8.5.0, on by default). Applies at once."""
+        self.settings["follow_system_contrast"] = bool(on)
+        update_settings(follow_system_contrast=bool(on))
+        want = wanted_high_contrast(self.settings, pw.system_high_contrast())
+        if want != self._high_contrast:
+            saved = self.settings["high_contrast"]
+            self.set_high_contrast(want)
+            self.settings["high_contrast"] = saved          # following Windows is never saved as a choice
+            update_settings(high_contrast=saved)
 
     def _refresh_icons(self):
         ic = icon_color(self._high_contrast)

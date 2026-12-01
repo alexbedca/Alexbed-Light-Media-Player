@@ -167,3 +167,33 @@ def test_close_saves_the_list_only_when_on(win, monkeypatch, tmp_path):  # noqa:
     win.settings["restore_playlist"] = True
     win._save_last_playlist()
     assert (tmp_path / "last-playlist.m3u8").read_text(encoding="utf-8") == "#EXTM3U\n/m/a.mp3\n"
+
+
+# ------------------------------------------------------------------ follow the Windows Contrast theme
+
+def test_wanted_high_contrast():
+    from almp.settings import DEFAULTS, wanted_high_contrast
+    assert DEFAULTS["follow_system_contrast"] is True
+    assert wanted_high_contrast({"high_contrast": False, "follow_system_contrast": True}, True) is True
+    assert wanted_high_contrast({"high_contrast": False, "follow_system_contrast": False}, True) is False
+    assert wanted_high_contrast({"high_contrast": True, "follow_system_contrast": False}, False) is True
+    assert wanted_high_contrast({"high_contrast": False}, False) is False
+
+
+def test_system_high_contrast_is_safe_everywhere():
+    from almp import platform_win as pw
+    assert pw.system_high_contrast() in (True, False)                         # real call on Windows
+
+
+@qt
+def test_follow_contrast_switch_is_never_saved_as_the_users_choice(win, monkeypatch):  # noqa: F811
+    from almp import ui
+    saved = {}
+    monkeypatch.setattr(ui, "update_settings", lambda **k: saved.update(k) or True)
+    monkeypatch.setattr(ui.pw, "system_high_contrast", lambda: True)
+    win.settings["high_contrast"] = False
+    win._high_contrast = False
+    win.set_follow_system_contrast(True)
+    assert win._high_contrast is True and saved["high_contrast"] is False and win.settings["high_contrast"] is False
+    win.set_follow_system_contrast(False)
+    assert win._high_contrast is False and saved["follow_system_contrast"] is False
