@@ -5,6 +5,7 @@
 import locale
 import logging
 import os
+import re
 import subprocess
 import sys
 
@@ -91,13 +92,38 @@ def x11_missing_message(missing):
 WINDOWS_QT_PLATFORM = "windows:fontengine=gdi"
 
 
+_QT_OPTION = re.compile(r"^[A-Za-z_]+(=[^,:]*)?$")
+
+
 def qt_platform_override(environ, platform=None):
     """The QT_QPA_PLATFORM value ALMP sets before Qt starts, or None to leave it alone.
-    A value the user set themselves always wins."""
+
+    8.6.0: a Windows value the user set themselves (for example ``windows:darkmode=0`` to try the
+    light theme) keeps all its options, but gets ``fontengine=gdi`` added when it names no font
+    engine; without it Qt reads every installed font through DirectWrite and the window took 4-5 s
+    instead of about 1 s. Qt separates options with ":"; a list written with "," (as in
+    ``windows:fontengine=gdi,darkmode=0``) is silently ignored by Qt 6.12, so it is rewritten with ":".
+    An explicit font engine the user chose (``fontengine=freetype``) always wins."""
     platform = sys.platform if platform is None else platform
-    if platform != "win32" or environ.get("QT_QPA_PLATFORM"):
+    if platform != "win32":
         return None
-    return WINDOWS_QT_PLATFORM
+    current = environ.get("QT_QPA_PLATFORM", "")
+    if not current:
+        return WINDOWS_QT_PLATFORM
+    name, _, rest = current.partition(":")
+    if name.strip().lower() != "windows":
+        return None
+    options = []
+    for part in rest.split(":") if rest else []:
+        pieces = part.split(",")
+        if len(pieces) > 1 and all(_QT_OPTION.match(p.strip()) for p in pieces):
+            options.extend(p.strip() for p in pieces)
+        elif part:
+            options.append(part)
+    if not any(o.startswith("fontengine=") for o in options):
+        options.append("fontengine=gdi")
+    fixed = ":".join([name] + options)
+    return None if fixed == current else fixed
 
 
 def _add_runtime_to_path():
@@ -237,6 +263,8 @@ def main(argv=None):
 
     qpa = qt_platform_override(os.environ)
     if qpa:
+        if os.environ.get("QT_QPA_PLATFORM"):
+            log.info("QT_QPA_PLATFORM %r used as %r (quick GDI font list)", os.environ["QT_QPA_PLATFORM"], qpa)
         os.environ["QT_QPA_PLATFORM"] = qpa
     if FORCED_XCB and os.environ.get("QT_QPA_PLATFORM") == "xcb":
         missing = missing_x11_libraries([str(app_dir())])
