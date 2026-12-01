@@ -111,6 +111,11 @@ def mpv_options(wid, boost=False, subtitle_scale=1.0, platform=None, environ=Non
         # selected there, X sends every move/click to mpv and ALMP never sees them (found on the real
         # Mint PC: moving the mouse in fullscreen did not bring the controls back). ALMP handles the mouse.
         opts["input_cursor"] = "no"
+        # 5.1/7.1 films: offer mpv the standard layouts (5.1 = front, centre, LFE, REAR). Without this mpv keeps
+        # the file's "5.1(side)" layout, and PipeWire's usual 5.1 output (front, rear, centre, LFE) then spreads
+        # the side channels over other speakers (found on the Media PC with an LG home theater, 8.5.0 test).
+        # Stereo files stay stereo; the "Direct" (ALSA) route already followed the device's own layout.
+        opts["audio_channels"] = "7.1,5.1,stereo"
         forced_vo = environ.get("ALMP_VO")
         if forced_vo:
             opts["vo"] = forced_vo

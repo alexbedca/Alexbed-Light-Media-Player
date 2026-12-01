@@ -1148,3 +1148,11 @@ def test_a_file_that_never_starts_triggers_the_fallback(win, monkeypatch):  # no
     win._check_stall(0.0)
     win._check_stall(0.0)
     assert win._audio_fallback_stage == 0
+
+
+def test_linux_offers_the_standard_surround_layouts():
+    # Media PC, 8.5.0: a 5.1(side) film through PipeWire's 5.1 (rear) output landed on the wrong speakers.
+    from almp import player
+    o = player.mpv_options(1, platform="linux", environ={}, proc_version="Linux 7.0")
+    assert o["audio_channels"] == "7.1,5.1,stereo"
+    assert "audio_channels" not in player.mpv_options(1, platform="win32")      # Windows unchanged
