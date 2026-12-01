@@ -23,6 +23,7 @@ from .logsetup import (
     start_new_run_log,
 )
 from .paths import (
+    DATA_DIR_ENV,
     SOURCE_ROOT,
     app_dir,
     get_app_icon_path,
@@ -174,7 +175,11 @@ def prepare_data_folder():
     migration result, log mode)."""
     folder, portable = init_data_dir()
     settings_file.use_folder(folder)
-    moved = migrate_legacy_files(folder, legacy_settings_dir(), legacy_log_dir()) if portable else None
+    # 8.6.0: a test or benchmark folder (ALMP_DATA_DIR) never takes the files of an older ALMP: before,
+    # the first run with a new test folder moved %APPDATA%\ALMP\settings.json into it.
+    test_folder = bool(os.environ.get(DATA_DIR_ENV))
+    moved = (migrate_legacy_files(folder, legacy_settings_dir(), legacy_log_dir())
+             if portable and not test_folder else None)
     log_mode = effective_settings(load_settings())["log_mode"]
     setup_logging(log_mode)
     if not portable:

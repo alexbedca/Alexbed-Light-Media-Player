@@ -218,7 +218,8 @@ def test_prepare_data_folder_end_to_end(tmp_path, monkeypatch, clean_paths):
     roaming, local = _old_install(tmp_path)
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "app" / "Data"))
+    monkeypatch.setattr(paths, "app_dir", lambda: str(tmp_path / "app"))
+    (tmp_path / "app").mkdir()
     old = (settings.SETTINGS_DIR, settings.SETTINGS_PATH)
     try:
         folder, portable, moved, mode = app.prepare_data_folder()
@@ -227,6 +228,24 @@ def test_prepare_data_folder_end_to_end(tmp_path, monkeypatch, clean_paths):
         assert settings.effective_settings(settings.load_settings())["volume"] == 42
         assert mode == "clear" and moved["copied"]
         assert not roaming.exists() and not local.exists()
+    finally:
+        logsetup.reset_for_tests()
+        settings.SETTINGS_DIR, settings.SETTINGS_PATH = old
+
+
+def test_a_test_data_folder_never_takes_the_old_files(tmp_path, monkeypatch, clean_paths):
+    # 8.6.0: ALMP_DATA_DIR (tests, benchmarks) used to MOVE %APPDATA%\ALMP\settings.json into the test folder.
+    from almp import app
+    roaming, local = _old_install(tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "test-data"))
+    old = (settings.SETTINGS_DIR, settings.SETTINGS_PATH)
+    try:
+        folder, portable, moved, mode = app.prepare_data_folder()
+        assert portable and folder == tmp_path / "test-data" and moved is None
+        assert (roaming / "settings.json").exists() and (local / "almp.log").exists()
+        assert not (folder / "settings.json").exists()
     finally:
         logsetup.reset_for_tests()
         settings.SETTINGS_DIR, settings.SETTINGS_PATH = old
