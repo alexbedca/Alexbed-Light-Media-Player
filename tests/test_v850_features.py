@@ -1,0 +1,92 @@
+"""ALMP 8.5.0: A-B repeat, chapters (keys and seek-bar marks)."""
+import pytest
+from test_v824_features import qapp, qt, win  # noqa: F401  (shared window fixtures)
+
+from almp.logic import ab_loop_next, chapter_marks, chapter_target, chapter_times
+
+# ------------------------------------------------------------------ pure logic
+
+def test_ab_loop_sets_start_then_end_then_stops():
+    a, b, msg = ab_loop_next(None, None, 10.0)
+    assert (a, b) == (10.0, None) and "start set" in msg
+    a, b, msg = ab_loop_next(a, b, 25.0)
+    assert (a, b) == (10.0, 25.0) and "repeat on" in msg.lower()
+    a, b, msg = ab_loop_next(a, b, 30.0)
+    assert (a, b) == (None, None) and "off" in msg
+
+
+def test_ab_loop_end_before_start_sets_the_start_again():
+    a, b, msg = ab_loop_next(20.0, None, 5.0)
+    assert (a, b) == (5.0, None) and "after the start" in msg
+
+
+def test_chapter_times_and_targets():
+    times = chapter_times([{"time": 600.0, "title": "B"}, {"time": 0.0}, {"title": "no time"}, {"time": "x"}])
+    assert times == [0.0, 600.0]
+    assert chapter_target(times, 10.0, 1) == 600.0
+    assert chapter_target(times, 700.0, 1) is None                 # no next chapter
+    assert chapter_target(times, 700.0, -1) == 600.0               # start of this chapter
+    assert chapter_target(times, 601.0, -1) == 0.0                 # just started: the one before
+    assert chapter_target(times, 1.0, -1) == 0.0                   # first chapter: its start
+    assert chapter_target([], 5.0, 1) is None
+
+
+def test_chapter_marks_leave_out_the_start():
+    assert chapter_marks([0.0, 50.0, 150.0], 200.0) == [0.25, 0.75]
+    assert chapter_marks([10.0], 0) == []
+
+
+# ------------------------------------------------------------------ the window (real Qt, fake mpv)
+
+def _playing(win, monkeypatch, pos=12.0, chapters=None):  # noqa: F811
+    win.player.idle_active = False
+    win.player.time_pos = pos
+    win.player.duration = 200
+    win.player.chapter_list = chapters or []
+    seeks = []
+    monkeypatch.setattr(win.player, "seek", lambda *a, **k: seeks.append((a, k)))
+    monkeypatch.setattr(type(win), "current_path", property(lambda self: "/v/film.mkv"))
+    return seeks
+
+
+@qt
+def test_key_b_sets_and_clears_the_repeat(win, monkeypatch):  # noqa: F811
+    _playing(win, monkeypatch, pos=12.0)
+    win._duration_for_marks = 200
+    win.toggle_ab_loop()
+    assert win.player.props["ab-loop-a"] == 12.0 and win.player.props["ab-loop-b"] == "no"
+    win.player.time_pos = 40.0
+    win.toggle_ab_loop()
+    assert win.player.props["ab-loop-b"] == 40.0 and "repeat on" in win.status_label.text().lower()
+    assert win.progress_slider._ab == (12.0 / 200, 40.0 / 200)       # amber marks on the seek bar
+    win.toggle_ab_loop()
+    assert win.player.props["ab-loop-a"] == "no" and win.progress_slider._ab == (None, None)
+
+
+@qt
+def test_chapters_keys_and_marks(win, monkeypatch):  # noqa: F811
+    seeks = _playing(win, monkeypatch, pos=12.0, chapters=[{"time": 0.0}, {"time": 50.0}, {"time": 150.0}])
+    win._update_chapters(200)
+    assert win.progress_slider._marks == (0.25, 0.75)
+    win.chapter_step(1)
+    assert seeks[-1][0] == (50.0,) and "Chapter 2 of 3" in win.status_label.text()
+    win.player.chapter_list = []
+    win._update_chapters(200)
+    win.chapter_step(1)
+    assert "no chapters" in win.status_label.text() and win.progress_slider._marks == ()
+
+
+@qt
+def test_ctrl_arrows_go_to_chapters(win, monkeypatch):  # noqa: F811
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent
+    steps = []
+    monkeypatch.setattr(win, "chapter_step", lambda d: steps.append(d))
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier))
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier))
+    assert steps == [1, -1]
+
+
+@pytest.mark.parametrize("pos", [0.0, 199.0])
+def test_marks_never_outside_the_bar(pos):
+    assert all(0 < f < 1 for f in chapter_marks([0.0, pos, 200.0, 250.0], 200.0))

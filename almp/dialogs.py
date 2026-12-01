@@ -75,6 +75,8 @@ KEYBOARD_ROWS = [
     ("Left / Right", "Go back / forward 5 seconds"),
     ("Up / Down", "Volume (in the playlist: move up and down the list)"),
     ("Page Up / Page Down", "Previous / next track"),
+    ("Ctrl+Left / Ctrl+Right", "Previous / next chapter (files with chapters show marks on the seek bar)"),
+    ("B", "A-B repeat: press at the start, again at the end of a part; a third time stops it"),
     ("M", "Mute"),
     ("A", "Video size: Fit, Fill, Stretch"),
     ("S", "Save a picture of the video (in your Pictures folder)"),

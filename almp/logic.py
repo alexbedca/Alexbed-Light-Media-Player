@@ -292,3 +292,53 @@ def back_action(fullscreen, drawer_open):
     if not fullscreen:
         return None
     return "close_drawer" if drawer_open else "leave_fullscreen"
+
+
+# --- 8.5.0: A-B repeat and chapters ---
+
+def ab_loop_next(a, b, pos):
+    """Key B: first press sets A, the second sets B (the part between repeats), the third clears it.
+    Returns (a, b, message). B must come after A; pressing B before A sets A again."""
+    if a is None:
+        return pos, None, "A-B repeat: start set. Press B again at the end of the part."
+    if b is None:
+        if pos <= a + 0.2:
+            return pos, None, "A-B repeat: the end must come after the start; start set again here."
+        return a, pos, "A-B repeat on: the part repeats. Press B again to stop."
+    return None, None, "A-B repeat off."
+
+
+def chapter_times(chapter_list):
+    """Sorted start times (seconds) from mpv's chapter-list; empty when the file has none."""
+    out = []
+    for c in chapter_list or []:
+        try:
+            out.append(float(c.get("time")))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return sorted(t for t in out if t >= 0)
+
+
+def chapter_target(times, pos, direction):
+    """Where Ctrl+Right / Ctrl+Left go. Next: the first chapter after now. Previous: the start of this
+    chapter, or the one before when we are within 3 s of its start (like Previous for tracks).
+    None when there is nowhere to go."""
+    if not times:
+        return None
+    if direction > 0:
+        later = [t for t in times if t > pos + 0.5]
+        return later[0] if later else None
+    earlier = [t for t in times if t <= pos + 0.01]
+    if not earlier:
+        return None
+    current = earlier[-1]
+    if pos - current > 3 or len(earlier) == 1:
+        return current
+    return earlier[-2]
+
+
+def chapter_marks(times, duration):
+    """Fractions 0..1 for the seek-bar tick marks (the first chapter at 0 is left out)."""
+    if not duration or duration <= 0:
+        return []
+    return [t / duration for t in times if 0 < t < duration]

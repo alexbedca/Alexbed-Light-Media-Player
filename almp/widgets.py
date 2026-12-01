@@ -314,7 +314,49 @@ class CustomConfirmDialog(QDialog):
 
 class ClickSeekSlider(QSlider):
     """A slider that jumps to the spot you click (a normal QSlider only moves one step),
-    and then lets you keep dragging."""
+    and then lets you keep dragging. Optional small tick marks: chapters (8.5.0) and the A-B part."""
+
+    _marks = ()
+    _ab = (None, None)
+
+    def set_marks(self, fractions, ab=(None, None)):
+        """Chapter starts and the A-B part, as fractions 0..1 of the length. Only repaints on a change."""
+        marks, ab = tuple(fractions or ()), tuple(ab)
+        if marks != self._marks or ab != self._ab:
+            self._marks, self._ab = marks, ab
+            self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._marks and self._ab == (None, None):
+            return
+        try:
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            style = self.style()
+            groove = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                          QStyle.SubControl.SC_SliderGroove, self)
+            handle = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                          QStyle.SubControl.SC_SliderHandle, self)
+            x0, span = groove.x() + handle.width() // 2, max(1, groove.width() - handle.width())
+            mid, h = groove.center().y(), max(6, groove.height() + 4)
+            p = QPainter(self)
+            pen = QPen(self.palette().color(self.foregroundRole()))
+            pen.setWidth(2)
+            p.setPen(pen)
+            for f in self._marks:
+                x = int(x0 + span * f)
+                p.drawLine(x, mid - h // 2, x, mid + h // 2)
+            pen = QPen(QColor("#FFB300"))
+            pen.setWidth(3)
+            p.setPen(pen)
+            for f in self._ab:
+                if f is not None:
+                    x = int(x0 + span * f)
+                    p.drawLine(x, mid - h, x, mid + h)
+            p.end()
+        except (AttributeError, RuntimeError, TypeError):
+            log.debug("Slider marks not drawn", exc_info=True)
 
     def mousePressEvent(self, event):
         try:

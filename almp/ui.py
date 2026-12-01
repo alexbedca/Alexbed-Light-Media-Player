@@ -79,8 +79,12 @@ from .logic import (
     SLEEP_PAUSE,
     SPEED_CHOICES,
     MediaCommandFilter,
+    ab_loop_next,
     add_to_queue,
     back_action,
+    chapter_marks,
+    chapter_target,
+    chapter_times,
     decide_after_track_end,
     extend_sleep_ms,
     fmt_time,
@@ -287,6 +291,9 @@ class MediaWindow(QMainWindow):
         self._audio_fallback_confirm = False
         self._audio_fallback_label = ""
         self._stall_last_pos = self._stall_since = None
+        # 8.5.0: A-B repeat (seconds) and the chapters of the file that is playing
+        self._ab_a = self._ab_b = None
+        self._chapters_for, self._chapter_times, self._duration_for_marks = None, [], 0
 
         self.track_timer = QTimer(self)
         self.track_timer.setInterval(250)
@@ -482,6 +489,7 @@ class MediaWindow(QMainWindow):
         sc(Qt.Key.Key_S, self.take_snapshot)
         sc(Qt.Key.Key_L, self.cycle_loop_mode)
         sc(Qt.Key.Key_E, self.toggle_enhance)
+        sc(Qt.Key.Key_B, self.toggle_ab_loop)
         sc(Qt.Key.Key_F1, self.show_help)
         sc(Qt.Key.Key_Escape, lambda: self._toggle_fullscreen() if self._is_fullscreen else None)
         app_ctx = Qt.ShortcutContext.ApplicationShortcut
@@ -526,7 +534,64 @@ class MediaWindow(QMainWindow):
             if key == Qt.Key.Key_PageDown:
                 self.next_track()
                 return
+        if mods == Qt.KeyboardModifier.ControlModifier and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            self.chapter_step(1 if key == Qt.Key.Key_Right else -1)      # 8.5.0: chapters
+            return
         super().keyPressEvent(event)
+
+    # ------------------------------------------------------------------ 8.5.0: A-B repeat and chapters
+    def toggle_ab_loop(self):
+        """B: set the start (A), then the end (B) of a part that repeats; a third press stops it."""
+        if not self.player or not self.current_path or getattr(self.player, "idle_active", True):
+            return
+        pos = float(getattr(self.player, "time_pos", 0) or 0)
+        self._ab_a, self._ab_b, message = ab_loop_next(self._ab_a, self._ab_b, pos)
+        set_prop(self.player, "ab-loop-a", self._ab_a if self._ab_a is not None else "no")
+        set_prop(self.player, "ab-loop-b", self._ab_b if self._ab_b is not None else "no")
+        self._update_slider_marks()
+        self._status(message, announce=True)
+
+    def _clear_ab_loop(self):
+        if self._ab_a is None and self._ab_b is None:
+            return
+        self._ab_a = self._ab_b = None
+        set_prop(self.player, "ab-loop-a", "no")
+        set_prop(self.player, "ab-loop-b", "no")
+
+    def chapter_step(self, direction):
+        """Ctrl+Right / Ctrl+Left: next / previous chapter (films, audiobooks, concerts with chapters)."""
+        if not self.player or not self.current_path or getattr(self.player, "idle_active", True):
+            return
+        pos = float(getattr(self.player, "time_pos", 0) or 0)
+        target = chapter_target(self._chapter_times, pos, direction)
+        if not self._chapter_times:
+            self._status("This file has no chapters.")
+            return
+        if target is None:
+            self._status("No next chapter." if direction > 0 else "This is the first chapter.")
+            return
+        try:
+            self.player.seek(target, reference="absolute", precision="exact")
+        except Exception:          # noqa: BLE001
+            log.debug("Chapter seek ignored", exc_info=True)
+            return
+        number = self._chapter_times.index(target) + 1
+        self._status(f"Chapter {number} of {len(self._chapter_times)}")
+
+    def _update_chapters(self, duration):
+        """Once per file, after mpv knows its length: read the chapters for the keys and tick marks."""
+        self._chapters_for = self.current_path
+        try:
+            self._chapter_times = chapter_times(getattr(self.player, "chapter_list", None))
+        except Exception:          # noqa: BLE001
+            self._chapter_times = []
+        self._duration_for_marks = duration
+        self._update_slider_marks()
+
+    def _update_slider_marks(self):
+        d = self._duration_for_marks or 0
+        ab = tuple(None if t is None or not d else t / d for t in (self._ab_a, self._ab_b))
+        self.progress_slider.set_marks(chapter_marks(self._chapter_times, d), ab)
 
     def media_command(self, cmd, source):
         """Media keys and the Windows media controls. The same press can arrive from both, so the
@@ -3023,6 +3088,8 @@ class MediaWindow(QMainWindow):
                     self._error_streak = 0
             self._confirm_audio_fallback(current_time)
             self._check_stall(current_time)
+            if self._chapters_for != self.current_path and duration > 1:
+                self._update_chapters(duration)
             if self._format_path != self.current_path:
                 self._update_format_label()
             if self._enhance_for != self.current_path:
@@ -3522,6 +3589,9 @@ class MediaWindow(QMainWindow):
         self.current_index = index
         self._played_paths.add(path)
         self._last_tick_key = None
+        self._clear_ab_loop()                     # a new file starts without A-B repeat
+        self._chapters_for, self._chapter_times = None, []
+        self.progress_slider.set_marks(())
 
         v = self.model.view_row(index)
         if v >= 0:
