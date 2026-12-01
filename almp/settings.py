@@ -5,7 +5,8 @@
 
 Rules that never change:
   * The loop mode is never saved (always Off at start).
-  * The playlist is never saved (ALMP always starts clean).
+  * The playlist is not saved (ALMP starts clean), unless the user turns on "restore_playlist" (8.5.0,
+    off by default): then it is written to last-playlist.m3u8 next to this file on close.
   * Keys written by older versions keep working; unknown keys are kept as they are.
 """
 import json

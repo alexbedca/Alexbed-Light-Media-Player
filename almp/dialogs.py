@@ -333,7 +333,7 @@ class SettingsDialog(QDialog):
         lbl.setBuddy(self.scale)
         self.apply_scale = QPushButton("Apply now (restarts ALMP)")
         self.apply_scale.setToolTip("ALMP closes and opens again at the new size.\n"
-                                    "The playlist is not kept: ALMP always starts clean.")
+                                    "The playlist is not kept, unless \"Open the last playlist\" is on (Playback).")
         self.apply_scale.clicked.connect(self._apply_scale_now)
         self.scale.currentIndexChanged.connect(self._scale_changed)
         row.addWidget(lbl)
@@ -341,23 +341,24 @@ class SettingsDialog(QDialog):
         row.addWidget(self.apply_scale)
         lay.addLayout(row)
         row = QHBoxLayout()
-        lbl = QLabel("Start screen in fullscreen:")
+        lbl = QLabel("TV size in fullscreen:")
         self.large = QComboBox()
         for label, _v in LARGE_BUTTON_CHOICES:
             self.large.addItem(label)
         cur = [v for _l, v in LARGE_BUTTON_CHOICES].index(s["large_buttons"])
         self.large.setCurrentIndex(cur)
-        self.large.setAccessibleName("Start screen size in fullscreen")
+        self.large.setAccessibleName("TV size in fullscreen")
         lbl.setBuddy(self.large)
         self.large.currentIndexChanged.connect(
             lambda i: win.set_large_buttons(LARGE_BUTTON_CHOICES[i][1]))
         row.addWidget(lbl)
         row.addWidget(self.large, 1)
         lay.addLayout(row)
-        lay.addWidget(_note("Big buttons and text on a TV or large screen. Automatic makes them bigger "
-                            "only in fullscreen; no restart needed."))
-        self.scale_note = _note("The size changes after ALMP restarts. Your playlist is not kept "
-                                "when it restarts (ALMP always starts clean).")
+        lay.addWidget(_note("Big text and buttons on a TV or large screen: the start screen, the controls and "
+                            "the playlist in fullscreen. Automatic makes them bigger only in fullscreen (up to "
+                            "twice the size); Never keeps the normal sizes. No restart needed."))
+        self.scale_note = _note("The size changes after ALMP restarts. Your playlist is not kept when it "
+                                "restarts, unless \"Open the last playlist\" is on (Playback).")
         lay.addWidget(self.scale_note)
         lay.addWidget(_line())
 
