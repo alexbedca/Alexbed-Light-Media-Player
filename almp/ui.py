@@ -991,7 +991,7 @@ class MediaWindow(QMainWindow):
         if "audio device" in str(message) and "no sound" in str(message):
             self._bridge.audio_device_failed.emit()
 
-    def _check_exclusive_output(self):
+    def _check_exclusive_output(self, never_started=False):
         """Exclusive audio could not open its output (Linux). Step down one level and play the track again:
         Direct device -> PipeWire (exclusive) -> PipeWire shared (normal sound). Exclusive also fails when
         another program is already playing through PipeWire (found 2026-11-26: the fallback asked for
@@ -1001,6 +1001,8 @@ class MediaWindow(QMainWindow):
                 or self.player is None):
             return
         stage = getattr(self, "_audio_fallback_stage", 0)
+        if never_started and stage < 1:
+            stage = 1              # a file stuck before its first picture: straight to normal shared sound
         step = audio_fallback_step(stage, self.settings.get("audio_exclusive_device", ""))
         if step is None:
             log.warning("Exclusive audio: no output could be opened, also not the normal one")
@@ -1012,13 +1014,18 @@ class MediaWindow(QMainWindow):
         log.warning("Exclusive audio: output could not be opened; trying %s", label)
         for key, value in options.items():
             set_prop(self.player, key.replace("_", "-"), value)
-        try:
-            self.player.command("ao-reload")
-            set_prop(self.player, "aid", "auto")          # a video went on without sound: give it back
-        except Exception:          # noqa: BLE001
-            log.debug("ao-reload refused", exc_info=True)
-        # A music file ends at once without a sound device: play the same track again, do not skip it.
-        self._audio_fallback_replay = self.current_path
+        if never_started and self.current_path and 0 <= self.current_index < len(self.store):
+            # Switching the output in place does not free a file that never started (Linux VM and Media PC,
+            # 8.5.0 test: still at 00:00 afterwards). Open the same file again with the new output.
+            QTimer.singleShot(0, lambda i=self.current_index: self.play_index(i))
+        else:
+            try:
+                self.player.command("ao-reload")
+                set_prop(self.player, "aid", "auto")          # a video went on without sound: give it back
+            except Exception:          # noqa: BLE001
+                log.debug("ao-reload refused", exc_info=True)
+            # A music file ends at once without a sound device: play the same track again, do not skip it.
+            self._audio_fallback_replay = self.current_path
         self._audio_fallback_label = label
         self._audio_fallback_confirm = True
         self._output_watch.reset()
@@ -1055,7 +1062,7 @@ class MediaWindow(QMainWindow):
         elif now - self._start_stuck_since >= START_STUCK_SECONDS:
             self._start_stuck_since = None
             log.warning("Exclusive audio output not working (did not start) after %d s", START_STUCK_SECONDS)
-            self._check_exclusive_output()
+            self._check_exclusive_output(never_started=True)
             return
         try:
             p = self.player

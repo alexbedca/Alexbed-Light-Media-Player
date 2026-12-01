@@ -1156,3 +1156,22 @@ def test_linux_offers_the_standard_surround_layouts():
     o = player.mpv_options(1, platform="linux", environ={}, proc_version="Linux 7.0")
     assert o["audio_channels"] == "7.1,5.1,stereo"
     assert "audio_channels" not in player.mpv_options(1, platform="win32")      # Windows unchanged
+
+
+@qt
+def test_a_file_that_never_started_is_opened_again_with_shared_sound(win, monkeypatch):  # noqa: F811
+    # VM + Media PC: switching the output in place left a never-started video at 00:00. It is re-opened.
+    from almp import ui
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ui.QTimer, "singleShot", lambda ms, fn: fn())
+    played = []
+    monkeypatch.setattr(win, "play_index", lambda i, *a, **k: played.append(i))
+    monkeypatch.setattr(type(win), "current_path", property(lambda self: "/v/film.mkv"))
+    monkeypatch.setattr(type(win), "current_index", property(lambda self: 0), raising=False)
+    monkeypatch.setattr(win, "store", ["/v/film.mkv"])
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = "alsa/hdmi:CARD=HDMI,DEV=0"
+    win._audio_fallback_stage = 0
+    win._check_exclusive_output(never_started=True)
+    assert win._audio_fallback_stage == 2 and win.player.props["audio-exclusive"] == "no"   # straight to shared
+    assert played == [0] and ("ao-reload",) not in win.player.commands                     # re-opened

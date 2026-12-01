@@ -196,7 +196,7 @@ def is_hdmi_device(device):
 STALL_SECONDS = 4
 # Linux: seconds a loaded file may stay at 00:00 (not paused) before ALMP treats the output as not working.
 # Longer than STALL_SECONDS: a hard disk waking up can take a few seconds before the first picture.
-START_STUCK_SECONDS = 7
+START_STUCK_SECONDS = 15        # a normal film start took 6-7 s in a slow VM: keep well clear of that
 
 
 class OutputWatch:
