@@ -82,6 +82,8 @@ and it is not a commercial product.
   is shown is saved.
 - **Right-click a track** for *Play*, *Play next*, *Move up / down*, *Remove from list*, *Show in folder*,
   *Copy file path*, *Delete file...* and *Sort*. Right-click the video for play, tracks, subtitles and size.
+- **Drag a track** up or down in the playlist to move it (one track at a time, while no search or
+  Video / Audio filter is on).
 - **Play next** queue, and **sorting** by name ("Track 2" before "Track 10", like Explorer), by folder, or reversed.
 - **Starts clean.** By default ALMP does not remember the last playlist, so it opens fast and stays light.
   (8.5.0: Settings > *Open the last playlist when ALMP starts* is an option, off by default; the list then
