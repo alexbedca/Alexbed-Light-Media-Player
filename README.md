@@ -17,7 +17,15 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.3.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.5.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+
+**New in 8.5.0:** TV-size controls and playlist in fullscreen; chapter marks and Previous/Next chapter
+(Ctrl+Left/Right); A-B repeat (B); sound presets (More bass, Clearer voices, Night); an optional "Open the
+last playlist when ALMP starts" (off by default); the remote's Back button; ALMP follows a Windows Contrast
+theme. Linux: Exclusive audio no longer freezes at 0:00 (HDMI ports that refuse 16-bit stereo, or another
+program already playing). See the [release notes](docs/release-notes/v8.5.0.md).
+
+![ALMP 8.5.0 in fullscreen on a 1080p TV: twice-size controls and playlist](images/screenshot-v8.5.0-tv.png)
 
 **New in 8.3.0: ALMP for Linux.** A portable download for Linux Mint 22, Ubuntu 24.04, Debian 13 and newer:
 unpack and run, nothing to install. See [Download and run (Linux)](#download-and-run-linux) and the
@@ -75,7 +83,9 @@ and it is not a commercial product.
 - **Right-click a track** for *Play*, *Play next*, *Move up / down*, *Remove from list*, *Show in folder*,
   *Copy file path*, *Delete file...* and *Sort*. Right-click the video for play, tracks, subtitles and size.
 - **Play next** queue, and **sorting** by name ("Track 2" before "Track 10", like Explorer), by folder, or reversed.
-- **Starts clean.** ALMP does not remember the last playlist, so it opens fast and stays light.
+- **Starts clean.** By default ALMP does not remember the last playlist, so it opens fast and stays light.
+  (8.5.0: Settings > *Open the last playlist when ALMP starts* is an option, off by default; the list then
+  loads a moment after the window is open.)
 - **Settings in one place** (gear button, `Ctrl+,`): high contrast, interface size, video size, *Remove played*,
   keep the playback speed, *Even out loud and quiet parts* (volume normaliser), volume up to 150%,
   show subtitles (remembered, off until you turn it on), subtitle size and a dark box behind subtitles,
@@ -134,8 +144,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.3.0-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.3.0-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.5.0-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.5.0-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 
@@ -188,9 +198,12 @@ Check the download first: `sha256sum -c ALMP-vX.Y.Z-Linux-x86_64.tar.gz.sha256.t
 |---|---|
 | Space | Play / pause (when a button has the focus, Space presses that button) |
 | F, Esc | Fullscreen / leave fullscreen |
+| Backspace, remote Back | In fullscreen: close the playlist, then leave fullscreen (new in 8.5.0) |
 | Left / Right | Seek 5 seconds |
 | Up / Down | Volume (in the playlist: move up and down the list) |
 | Page Up / Page Down | Previous / next track |
+| Ctrl+Left / Ctrl+Right | Previous / next chapter; chapters show as marks on the seek bar (new in 8.5.0) |
+| B | A-B repeat: start, end, off (new in 8.5.0) |
 | M | Mute |
 | A | Video size: Fit, Fill, Stretch |
 | S | Save a picture of the video (to Pictures) |

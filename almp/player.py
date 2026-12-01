@@ -111,6 +111,11 @@ def mpv_options(wid, boost=False, subtitle_scale=1.0, platform=None, environ=Non
         # selected there, X sends every move/click to mpv and ALMP never sees them (found on the real
         # Mint PC: moving the mouse in fullscreen did not bring the controls back). ALMP handles the mouse.
         opts["input_cursor"] = "no"
+        # 5.1/7.1 films: offer mpv the standard layouts (5.1 = front, centre, LFE, REAR). Without this mpv keeps
+        # the file's "5.1(side)" layout, and PipeWire's usual 5.1 output (front, rear, centre, LFE) then spreads
+        # the side channels over other speakers (found on the Media PC with an LG home theater, 8.5.0 test).
+        # Stereo files stay stereo; the "Direct" (ALSA) route already followed the device's own layout.
+        opts["audio_channels"] = "7.1,5.1,stereo"
         forced_vo = environ.get("ALMP_VO")
         if forced_vo:
             opts["vo"] = forced_vo
@@ -170,8 +175,122 @@ def exclusive_audio_options(on, device, platform=None):
     if not on:
         return {"audio_exclusive": "no", "audio_device": "auto"}
     if device:
-        return {"audio_exclusive": "no", "audio_device": device}
+        opts = {"audio_exclusive": "no", "audio_device": device}
+        if is_hdmi_device(device):
+            opts["audio_format"] = "s32"
+        return opts
     return {"audio_exclusive": "yes", "audio_device": "auto"}
+
+
+def is_hdmi_device(device):
+    """Direct HDMI devices get 32-bit frames (audio-format=s32): some HDMI ports refuse 16-bit stereo
+    outright (found 2026-11-26 on an Intel Haswell HDMI codec, Linux 7.0: S16_LE 2ch failed with an I/O
+    error at any buffer size and playback froze at 0:00, while S32_LE 2ch worked). 16/24-bit sound sits
+    unchanged in the upper bits, so this stays bit-perfect. Only "s32" is ever sent: mpv 0.37 refuses
+    "no"/"auto" for audio-format, so a later switch away keeps s32 until ALMP restarts (harmless: lossless,
+    and ALSA/PipeWire take it or mpv picks the device's own format)."""
+    return str(device or "").startswith("alsa/hdmi:")
+
+
+# Linux: seconds the clock may stand still while playing before ALMP treats the sound output as stuck.
+STALL_SECONDS = 4
+# Linux: seconds a loaded file may stay at 00:00 (not paused) before ALMP treats the output as not working.
+# Longer than STALL_SECONDS: a hard disk waking up can take a few seconds before the first picture.
+START_STUCK_SECONDS = 15        # a normal film start took 6-7 s in a slow VM: keep well clear of that
+
+
+class OutputWatch:
+    """Linux safety net for Exclusive audio (8.5.0). Fed every 250 ms while ALMP should be playing; says when
+    the sound output is not really working, in any of the three ways seen on real PCs and VMs:
+      * "stuck"  - the clock stands still for STALL_SECONDS (stuck PipeWire output)
+      * "no_ao"  - no sound output for NO_AO_SECONDS in a row, or for more than half of the last
+                   NO_AO_WINDOW seconds (mpv keeps retrying it: the output flickers on and off)
+      * "drift"  - the clock runs more than 25% too fast or too slow for DRIFT_SECONDS, or more than 3x off
+                   for FAST_DRIFT_SECONDS (no device to keep time: seen at 0.45x, 1.6x, 2x and 9x while
+                   another program played)
+    Only ALMP's OWN seeks (mark_seek: arrow keys, seek bar, chapters) and jumps backwards (A-B repeat, Loop
+    One) start the measuring again: a clock racing ahead looks like a forward jump on every look, so a jump
+    alone must not count as a seek (found on Ubuntu, 9x)."""
+
+    NO_AO_SECONDS = 2.0
+    NO_AO_WINDOW = 4.0
+    DRIFT_SECONDS = 4.0
+    DRIFT_LIMIT = 0.25
+    FAST_DRIFT_SECONDS = 1.5
+    SEEK_GRACE = 1.5                 # a seek ALMP asked for can land up to this long after the request
+
+    def __init__(self):
+        self.reset()
+        self._seek_at = None
+
+    def reset(self):
+        self._last = None            # (now, pos) of the previous look
+        self._still_since = None
+        self._no_ao_since = None
+        self._base = None            # (now, pos) where the drift measuring started
+        self._ao_log = []            # (now, ao_present) for the share-of-time check
+
+    def mark_seek(self, now):
+        """ALMP itself is about to seek: the next jump is the user's, not a racing clock."""
+        self._seek_at = now
+        self._base = self._still_since = None
+
+    def feed(self, now, pos, speed=1.0, ao_present=True, has_audio=True):
+        if speed != getattr(self, "_speed", speed):
+            self._base = None                                  # speed changed: measure again
+        self._speed = speed
+        if self._last is not None:
+            dp = pos - self._last[1]
+            own_seek = self._seek_at is not None and now - self._seek_at <= self.SEEK_GRACE
+            if dp < -0.05 or (own_seek and abs(dp) > 0.5):
+                self._base = self._still_since = None          # a seek or a loop: measure again from here
+        self._last = (now, pos)
+        if has_audio:
+            self._ao_log.append((now, bool(ao_present)))
+            self._ao_log = [(t, a) for t, a in self._ao_log if now - t <= self.NO_AO_WINDOW]
+            if (now - self._ao_log[0][0] >= self.NO_AO_WINDOW - 0.3
+                    and sum(1 for _t, a in self._ao_log if not a) > len(self._ao_log) / 2):
+                self.reset()
+                return "no_ao"
+        if has_audio and not ao_present:
+            if self._no_ao_since is None:
+                self._no_ao_since = now
+            elif now - self._no_ao_since >= self.NO_AO_SECONDS:
+                self.reset()
+                return "no_ao"
+        else:
+            self._no_ao_since = None
+        if self._still_since is None or abs(pos - self._still_pos) > 0.01:
+            self._still_since, self._still_pos = now, pos
+        elif now - self._still_since >= STALL_SECONDS:
+            self.reset()
+            return "stuck"
+        if self._base is None:
+            self._base = (now, pos)
+            return None
+        span = now - self._base[0]
+        if span >= self.FAST_DRIFT_SECONDS:
+            ratio = (pos - self._base[1]) / (span * max(speed, 0.1))
+            far_off = ratio > 3.0                                  # racing: a 30 s track ends in seconds
+            if far_off or span >= self.DRIFT_SECONDS:
+                if span >= self.DRIFT_SECONDS:
+                    self._base = (now, pos)
+                if pos > 0.5 and (far_off or (abs(ratio - 1.0) > self.DRIFT_LIMIT and abs(ratio) > 0.01)):
+                    self.reset()
+                    return "drift"
+        return None
+
+
+def audio_fallback_step(stage, device):
+    """Next step when Exclusive audio's output could not be opened (Linux). stage: 0 = as chosen,
+    1 = PipeWire (exclusive), 2 = PipeWire shared (normal sound). Returns (new stage, mpv options, label
+    for the status line), or None when even the normal output failed. A chosen Direct device first falls
+    back to PipeWire (exclusive); that also fails while another program plays, so shared comes last."""
+    if stage == 0 and device:
+        return 1, exclusive_audio_options(True, "", "linux"), "the normal output (PipeWire, exclusive)"
+    if stage < 2:
+        return 2, exclusive_audio_options(False, "", "linux"), "the normal shared output (PipeWire)"
+    return None
 
 
 def audio_output_failed(player):
@@ -390,15 +509,33 @@ def set_prop(player, name, value):
         return False
 
 
-def set_audio_filter(player, normalize):
-    """Switch the volume normaliser on or off while playing."""
+# 8.5.0: simple sound presets for laptop speakers and headphones (FFmpeg filters inside mpv; nothing is
+# downloaded). Each one lowers the level a little where it lifts something, so it does not clip.
+SOUND_PRESET_FILTERS = {
+    "off": "",
+    "bass": "lavfi=[bass=g=5:f=110,volume=-3dB]",
+    "voice": "lavfi=[highpass=f=100,equalizer=f=3000:t=q:w=1.2:g=4,volume=-2dB]",
+    "night": "lavfi=[acompressor=threshold=0.125:ratio=4:attack=20:release=300:makeup=2]",
+}
+
+
+def audio_filter_chain(normalize, preset="off", exclusive=False):
+    """mpv's audio filter list: the sound preset (never with Exclusive audio, which is bit-perfect), then
+    the volume normaliser when it is on. "" = no filter."""
+    parts = []
+    if not exclusive and SOUND_PRESET_FILTERS.get(preset):
+        parts.append(SOUND_PRESET_FILTERS[preset])
+    if normalize:
+        parts.append(NORMALIZE_FILTER)
+    return ",".join(parts)
+
+
+def set_audio_filter(player, normalize, preset="off", exclusive=False):
+    """Set the volume normaliser and the sound preset while playing."""
     if player is None:
         return False
     try:
-        if normalize:
-            player.command("af", "set", NORMALIZE_FILTER)
-        else:
-            player.command("af", "set", "")
+        player.command("af", "set", audio_filter_chain(normalize, preset, exclusive))
         return True
     except Exception:          # noqa: BLE001
         log.warning("Could not change the audio filter", exc_info=True)

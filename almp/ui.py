@@ -79,7 +79,12 @@ from .logic import (
     SLEEP_PAUSE,
     SPEED_CHOICES,
     MediaCommandFilter,
+    ab_loop_next,
     add_to_queue,
+    back_action,
+    chapter_marks,
+    chapter_target,
+    chapter_times,
     decide_after_track_end,
     extend_sleep_ms,
     fmt_time,
@@ -120,9 +125,14 @@ from .player import (
     NORMAL_MAX_VOLUME,
     SCALER_KEYS,
     SHADER_FOLDER,
+    SOUND_PRESET_FILTERS,
+    START_STUCK_SECONDS,
     VIDEO_SIZE_NAMES,
+    OutputWatch,
     apply_user_shaders,
+    audio_fallback_step,
     audio_format_text,
+    audio_output_failed,
     enhance_shaders,
     exclusive_audio_options,
     exclusive_devices,
@@ -146,17 +156,21 @@ from .scanner import FolderScanner
 from .settings import (
     SCALE_CHOICES,
     effective_settings,
+    forget_last_playlist,
     forget_positions,
+    last_playlist_path,
     load_positions,
     load_settings,
+    save_last_playlist,
     save_positions,
     save_settings,
     settings_to_save,
     update_settings,
+    wanted_high_contrast,
 )
 from .smtc import WindowsMediaControls, previous_start_crashed
 from .store import PlaylistStore
-from .theme import ICON_ON_ACCENT, accent, icon_color, make_icon, stylesheet
+from .theme import ICON_ON_ACCENT, accent, icon_color, make_icon, stylesheet, tv_bar_stylesheet
 from .widgets import ClickSeekSlider, CustomConfirmDialog, FullscreenTitlePill, PlaylistView, WelcomeScreen, logo_pixmap
 
 APP_EXE_PATH = pw.resolve_app_exe_path()
@@ -206,7 +220,8 @@ class MediaWindow(QMainWindow):
         self._play_started = 0.0
         self._playlist_ended = False
         self._stopped_by_sleep = False
-        self._high_contrast = bool(self.settings["high_contrast"])
+        # 8.5.0: a Windows Contrast theme also turns on ALMP's high contrast (not saved; see Settings)
+        self._high_contrast = wanted_high_contrast(self.settings, pw.system_high_contrast())
         self._video_size = self.settings["video_size"]
         self._sleep_minutes = 0
         self._sleep_action = SLEEP_PAUSE
@@ -277,6 +292,18 @@ class MediaWindow(QMainWindow):
         self._positions = load_positions() if self.settings["resume_long_files"] else {}
         if not self.settings["resume_long_files"]:
             forget_positions()             # privacy: no saved places unless the option is on
+
+        # Linux Exclusive audio fallback (8.3.1): step, "it works" message pending, stuck-clock watch
+        self._exclusive_fallback = False
+        self._audio_fallback_stage = 0
+        self._audio_fallback_confirm = False
+        self._audio_fallback_label = ""
+        self._output_watch = OutputWatch()
+        self._start_stuck_since = None
+        # 8.5.0: A-B repeat (seconds) and the chapters of the file that is playing
+        self._ab_a = self._ab_b = None
+        self._chapters_for, self._chapter_times, self._duration_for_marks = None, [], 0
+        self._fs_scale, self._base_icon_sizes = 1.0, None      # 8.5.0: TV-size fullscreen bar
 
         self.track_timer = QTimer(self)
         self.track_timer.setInterval(250)
@@ -472,6 +499,7 @@ class MediaWindow(QMainWindow):
         sc(Qt.Key.Key_S, self.take_snapshot)
         sc(Qt.Key.Key_L, self.cycle_loop_mode)
         sc(Qt.Key.Key_E, self.toggle_enhance)
+        sc(Qt.Key.Key_B, self.toggle_ab_loop)
         sc(Qt.Key.Key_F1, self.show_help)
         sc(Qt.Key.Key_Escape, lambda: self._toggle_fullscreen() if self._is_fullscreen else None)
         app_ctx = Qt.ShortcutContext.ApplicationShortcut
@@ -485,6 +513,15 @@ class MediaWindow(QMainWindow):
     def keyPressEvent(self, event):
         key = event.key()
         mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if key == Qt.Key.Key_Back or (key == Qt.Key.Key_Backspace and mods == Qt.KeyboardModifier.NoModifier):
+            # A remote's Back button (APPCOMMAND_BROWSER_BACK = Qt Key_Back; many remotes send Backspace).
+            # Only reached when no text box used the key, so Backspace still deletes in Search.
+            action = back_action(self._is_fullscreen, self._fs_drawer_wanted)
+            if action == "close_drawer":
+                self._toggle_fs_playlist()
+            elif action == "leave_fullscreen":
+                self._toggle_fullscreen()
+            return
         if mods == Qt.KeyboardModifier.NoModifier:
             if key == Qt.Key.Key_Space:
                 self.play_or_resume()
@@ -507,7 +544,65 @@ class MediaWindow(QMainWindow):
             if key == Qt.Key.Key_PageDown:
                 self.next_track()
                 return
+        if mods == Qt.KeyboardModifier.ControlModifier and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            self.chapter_step(1 if key == Qt.Key.Key_Right else -1)      # 8.5.0: chapters
+            return
         super().keyPressEvent(event)
+
+    # ------------------------------------------------------------------ 8.5.0: A-B repeat and chapters
+    def toggle_ab_loop(self):
+        """B: set the start (A), then the end (B) of a part that repeats; a third press stops it."""
+        if not self.player or not self.current_path or getattr(self.player, "idle_active", True):
+            return
+        pos = float(getattr(self.player, "time_pos", 0) or 0)
+        self._ab_a, self._ab_b, message = ab_loop_next(self._ab_a, self._ab_b, pos)
+        set_prop(self.player, "ab-loop-a", self._ab_a if self._ab_a is not None else "no")
+        set_prop(self.player, "ab-loop-b", self._ab_b if self._ab_b is not None else "no")
+        self._update_slider_marks()
+        self._status(message, announce=True)
+
+    def _clear_ab_loop(self):
+        if self._ab_a is None and self._ab_b is None:
+            return
+        self._ab_a = self._ab_b = None
+        set_prop(self.player, "ab-loop-a", "no")
+        set_prop(self.player, "ab-loop-b", "no")
+
+    def chapter_step(self, direction):
+        """Ctrl+Right / Ctrl+Left: next / previous chapter (films, audiobooks, concerts with chapters)."""
+        if not self.player or not self.current_path or getattr(self.player, "idle_active", True):
+            return
+        pos = float(getattr(self.player, "time_pos", 0) or 0)
+        target = chapter_target(self._chapter_times, pos, direction)
+        if not self._chapter_times:
+            self._status("This file has no chapters.")
+            return
+        if target is None:
+            self._status("No next chapter." if direction > 0 else "This is the first chapter.")
+            return
+        try:
+            self._output_watch.mark_seek(time.monotonic())
+            self.player.seek(target, reference="absolute", precision="exact")
+        except Exception:          # noqa: BLE001
+            log.debug("Chapter seek ignored", exc_info=True)
+            return
+        number = self._chapter_times.index(target) + 1
+        self._status(f"Chapter {number} of {len(self._chapter_times)}")
+
+    def _update_chapters(self, duration):
+        """Once per file, after mpv knows its length: read the chapters for the keys and tick marks."""
+        self._chapters_for = self.current_path
+        try:
+            self._chapter_times = chapter_times(getattr(self.player, "chapter_list", None))
+        except Exception:          # noqa: BLE001
+            self._chapter_times = []
+        self._duration_for_marks = duration
+        self._update_slider_marks()
+
+    def _update_slider_marks(self):
+        d = self._duration_for_marks or 0
+        ab = tuple(None if t is None or not d else t / d for t in (self._ab_a, self._ab_b))
+        self.progress_slider.set_marks(chapter_marks(self._chapter_times, d), ab)
 
     def media_command(self, cmd, source):
         """Media keys and the Windows media controls. The same press can arrive from both, so the
@@ -777,10 +872,30 @@ class MediaWindow(QMainWindow):
         self.volume_slider.setMaximum(top)
         self._status("Volume can now go up to 150%." if on else "Volume goes up to 100%.")
 
+    def _apply_audio_filter(self):
+        """Volume normaliser + sound preset (8.5.0). The preset is left out while Exclusive audio is on."""
+        s = self.settings
+        return set_audio_filter(self.player, s["normalize_volume"], s.get("sound_preset", "off"),
+                                s["audio_exclusive"])
+
+    def set_sound_preset(self, preset):
+        """Settings > Sound preset: off / bass / voice / night (remembered)."""
+        preset = preset if preset in SOUND_PRESET_FILTERS else "off"
+        self.settings["sound_preset"] = preset
+        update_settings(sound_preset=preset)
+        ok = self._apply_audio_filter()
+        if preset == "off":
+            self._status("Sound preset: off (sound as it is).")
+        elif self.settings["audio_exclusive"]:
+            self._status("Sound preset saved; it works when Exclusive audio (bit-perfect) is off.")
+        else:
+            self._status("Sound preset is on." if ok else
+                         "The sound preset could not be started (details in almp.log).")
+
     def set_normalize_volume(self, on):
         self.settings["normalize_volume"] = bool(on)
         update_settings(normalize_volume=bool(on))
-        ok = set_audio_filter(self.player, on)
+        ok = self._apply_audio_filter()
         if on:
             self._status("Loud and quiet parts are evened out." if ok else
                          "The volume normaliser could not be started (details in almp.log).")
@@ -824,6 +939,10 @@ class MediaWindow(QMainWindow):
         self.settings["audio_exclusive"] = bool(on)
         update_settings(audio_exclusive=bool(on))
         self._exclusive_fallback = False
+        self._audio_fallback_stage = 0
+        self._audio_fallback_confirm = False
+        if self.settings.get("sound_preset", "off") != "off":
+            self._apply_audio_filter()                  # bit-perfect: the preset is left out (8.5.0)
         if sys.platform == "win32":
             changed = set_prop(self.player, "audio-exclusive", bool(on))
         else:
@@ -859,6 +978,8 @@ class MediaWindow(QMainWindow):
         self.settings["audio_exclusive_device"] = name
         update_settings(audio_exclusive_device=name)
         self._exclusive_fallback = False
+        self._audio_fallback_stage = 0
+        self._audio_fallback_confirm = False
         if self.settings["audio_exclusive"] and self.player is not None and self._apply_exclusive_options():
             try:
                 self.player.command("ao-reload")
@@ -870,27 +991,94 @@ class MediaWindow(QMainWindow):
         if "audio device" in str(message) and "no sound" in str(message):
             self._bridge.audio_device_failed.emit()
 
-    def _check_exclusive_output(self):
-        """If the chosen device could not be opened (busy: another program or PipeWire is using it, or it
-        cannot play this format), play through PipeWire (exclusive) instead and say so."""
+    def _check_exclusive_output(self, never_started=False):
+        """Exclusive audio could not open its output (Linux). Step down one level and play the track again:
+        Direct device -> PipeWire (exclusive) -> PipeWire shared (normal sound). Exclusive also fails when
+        another program is already playing through PipeWire (found 2026-11-26: the fallback asked for
+        exclusive again and the track sat at 0:00), so the last step is always the normal shared output.
+        The "it works" message only appears once the clock really runs (_confirm_audio_fallback)."""
         if (not sys.platform.startswith("linux") or not self.settings["audio_exclusive"]
-                or not self.settings.get("audio_exclusive_device") or self.player is None
-                or getattr(self, "_exclusive_fallback", False)):
+                or self.player is None):
             return
-        log.warning("Exclusive audio: %s could not be opened; using PipeWire (exclusive)",
-                    self.settings["audio_exclusive_device"])
+        stage = getattr(self, "_audio_fallback_stage", 0)
+        if never_started and stage < 1:
+            stage = 1              # a file stuck before its first picture: straight to normal shared sound
+        step = audio_fallback_step(stage, self.settings.get("audio_exclusive_device", ""))
+        if step is None:
+            log.warning("Exclusive audio: no output could be opened, also not the normal one")
+            self._status("ALMP could not open any sound output. Check the system sound settings, or turn "
+                         "off Exclusive audio in Settings > Music.", announce=True)
+            return
+        self._audio_fallback_stage, options, label = step
         self._exclusive_fallback = True
-        for key, value in exclusive_audio_options(True, "", sys.platform).items():
+        log.warning("Exclusive audio: output could not be opened; trying %s", label)
+        for key, value in options.items():
             set_prop(self.player, key.replace("_", "-"), value)
+        if never_started and self.current_path and 0 <= self.current_index < len(self.store):
+            # Switching the output in place does not free a file that never started (Linux VM and Media PC,
+            # 8.5.0 test: still at 00:00 afterwards). Open the same file again with the new output.
+            QTimer.singleShot(0, lambda i=self.current_index: self.play_index(i))
+        else:
+            try:
+                self.player.command("ao-reload")
+                set_prop(self.player, "aid", "auto")          # a video went on without sound: give it back
+            except Exception:          # noqa: BLE001
+                log.debug("ao-reload refused", exc_info=True)
+            # A music file ends at once without a sound device: play the same track again, do not skip it.
+            self._audio_fallback_replay = self.current_path
+        self._audio_fallback_label = label
+        self._audio_fallback_confirm = True
+        self._output_watch.reset()
+        self._status(f"The chosen sound output is busy or cannot play this file: trying {label}…",
+                     announce=True)
+
+    def _confirm_audio_fallback(self, current_time):
+        """Called from the position timer: say the fallback works only once the clock really moves."""
+        if getattr(self, "_audio_fallback_confirm", False) and current_time > 0.5:
+            self._audio_fallback_confirm = False
+            self._status(f"Sound now plays through {self._audio_fallback_label} (for this session). "
+                         "Settings > Music > Exclusive audio sets it back.", announce=True)
+
+    def _check_stall(self, current_time):
+        """Linux safety net for Exclusive audio: the clock stands still, there is no sound output, or the
+        clock runs at the wrong speed (see OutputWatch). Treat it like an output that could not be opened."""
+        watch = self._output_watch
+        if not sys.platform.startswith("linux") or not self.settings["audio_exclusive"] or not self.player:
+            watch.reset()
+            self._start_stuck_since = None
+            return
+        # A file that never STARTS (found on the Media PC, 8.5.0 test: another program played, mpv waited at
+        # 00:00 before the first picture with "seeking"/loading set, so the check below never ran). Only
+        # needs: not paused by the user, a file loaded, clock still at 0 for START_STUCK_SECONDS.
         try:
-            self.player.command("ao-reload")
-            set_prop(self.player, "aid", "auto")          # a video went on without sound: give it back
+            waiting = not self.player.pause and not self.player.idle_active and (current_time or 0) < 0.05
         except Exception:          # noqa: BLE001
-            log.debug("ao-reload refused", exc_info=True)
-        # A music file ends at once without a sound device: play the same track again, do not skip it.
-        self._audio_fallback_replay = self.current_path
-        self._status("The chosen sound device is busy or cannot play this file: ALMP plays through "
-                     "the normal output (PipeWire, exclusive) for now.", announce=True)
+            waiting = False
+        now = time.monotonic()
+        if not waiting:
+            self._start_stuck_since = None
+        elif self._start_stuck_since is None:
+            self._start_stuck_since = now
+        elif now - self._start_stuck_since >= START_STUCK_SECONDS:
+            self._start_stuck_since = None
+            log.warning("Exclusive audio output not working (did not start) after %d s", START_STUCK_SECONDS)
+            self._check_exclusive_output(never_started=True)
+            return
+        try:
+            p = self.player
+            moving_possible = not (p.pause or p.idle_active or p.seeking or p.paused_for_cache)
+            speed = float(getattr(p, "speed", 1.0) or 1.0)
+            ao = bool(getattr(p, "current_ao", None)) if moving_possible else True
+            has_audio = True if ao else audio_output_failed(p)     # track list only read when needed
+        except Exception:          # noqa: BLE001 - mpv between files
+            moving_possible = False
+        if not moving_possible:
+            watch.reset()
+            return
+        reason = watch.feed(time.monotonic(), current_time, speed, ao, has_audio)
+        if reason:
+            log.warning("Exclusive audio output not working (%s) at %.1f s", reason, current_time)
+            self._check_exclusive_output()
 
     def set_upscaling(self, level):
         """Settings > Video upscaling: Standard / Sharp / High quality (mpv's built-in scalers only)."""
@@ -1108,6 +1296,7 @@ class MediaWindow(QMainWindow):
         try:
             if self.player.idle_active:
                 return
+            self._output_watch.mark_seek(time.monotonic())
             self.player.seek(seconds, reference="relative")
         except Exception:          # noqa: BLE001
             log.debug("Seek ignored", exc_info=True)
@@ -1884,10 +2073,11 @@ class MediaWindow(QMainWindow):
         for b, t in zip(buttons, saved, strict=True):
             b.setText(t)
         tools = self.tools_box.sizeHint().width()
-        right = 3 * 44 + 2 * sp
+        k = self._fs_scale                      # 8.5.0: the fixed side boxes grow with the TV size
+        right = round(3 * 44 * k) + 2 * sp
         self._bar_widths = {
-            "wide": 2 * 175 + wide_transport + 104 + tools + 8 * sp + 40,
-            "compact": 2 * 130 + icon_transport + 40 + tools + 8 * sp + 20,
+            "wide": round((2 * 175 + 104 + 40) * k) + wide_transport + tools + 8 * sp,
+            "compact": round((2 * 130 + 40 + 20) * k) + icon_transport + tools + 8 * sp,
             "_right": right,
         }
 
@@ -1911,13 +2101,15 @@ class MediaWindow(QMainWindow):
     def _apply_bar_mode(self, mode):
         self._bar_mode = mode
         wide = mode == "wide"
-        side = 175 if wide else 130
-        self.volume_box.setFixedWidth(side if mode != "narrow" else 150)
+        k = self._fs_scale                      # 8.5.0: TV size in fullscreen (1.0 otherwise)
+        side = round((175 if wide else 130) * k)
+        self.volume_box.setFixedWidth(side if mode != "narrow" else round(150 * k))
         # In fullscreen the right box holds three buttons (playlist, leave fullscreen, close).
-        right = side if mode != "narrow" else 3 * 44 + 16
-        self.right_box.setFixedWidth(max(right, 3 * 44 + 16) if self._is_fullscreen else right)
+        three = round((3 * 44 + 16) * k)
+        right = side if mode != "narrow" else three
+        self.right_box.setFixedWidth(max(right, three) if self._is_fullscreen else right)
         for b, w in ((self.previous_button, 104), (self.play_button, 140), (self.next_button, 104)):
-            b.setMinimumWidth(w if wide else (64 if b is self.play_button else 48))
+            b.setMinimumWidth(round((w if wide else (64 if b is self.play_button else 48)) * k))
         self.previous_button.setText("Prev" if wide else "")
         self.next_button.setText("Next" if wide else "")
         self._set_play_ui(self._is_playing())
@@ -2164,13 +2356,25 @@ class MediaWindow(QMainWindow):
         QTimer.singleShot(0, self._update_bar_mode)
         self._status("High contrast theme is on." if enabled else "High contrast theme is off.", announce=True)
 
+    def set_follow_system_contrast(self, on):
+        """Settings: follow a Windows Contrast theme (8.5.0, on by default). Applies at once."""
+        self.settings["follow_system_contrast"] = bool(on)
+        update_settings(follow_system_contrast=bool(on))
+        want = wanted_high_contrast(self.settings, pw.system_high_contrast())
+        if want != self._high_contrast:
+            saved = self.settings["high_contrast"]
+            self.set_high_contrast(want)
+            self.settings["high_contrast"] = saved          # following Windows is never saved as a choice
+            update_settings(high_contrast=saved)
+
     def _refresh_icons(self):
         ic = icon_color(self._high_contrast)
         for b, kind in ((self.previous_button, "prev"), (self.next_button, "next"),
                         (self.tracks_button, "subtitles"), (self.settings_button, "settings"),
                         (self.playlist_toggle_button, "playlist"), (self.fs_close_button, "close")):
             b.setIcon(make_icon(kind, ic, ICON_PX))
-        self.volume_label.setPixmap(make_icon("volume", ic, ICON_PX).pixmap(ICON_PX, ICON_PX))
+        vpx = round(ICON_PX * self._fs_scale)          # 8.5.0: bigger on the TV-size fullscreen bar
+        self.volume_label.setPixmap(make_icon("volume", ic, ICON_PX).pixmap(vpx, vpx))
         self._update_contrast_button()
         self._update_sleep_button()
         self._update_loop_button()
@@ -2267,8 +2471,8 @@ class MediaWindow(QMainWindow):
                     first_picture["logged"] = True
                     log.info("Start-up: playing after %.1f s", seconds_since_start())
 
-            if s["normalize_volume"]:
-                set_audio_filter(self.player, True)
+            if s["normalize_volume"] or (s.get("sound_preset", "off") != "off" and not s["audio_exclusive"]):
+                self._apply_audio_filter()
             if s["subtitle_background"]:
                 for k, v in subtitle_background_options(True).items():
                     set_prop(self.player, k, v)
@@ -2955,6 +3159,10 @@ class MediaWindow(QMainWindow):
                 self.time_label.setText(f"{fmt_time(current_time)} / {fmt_time(duration)}")
                 if current_time > 0:
                     self._error_streak = 0
+            self._confirm_audio_fallback(current_time)
+            self._check_stall(current_time)
+            if self._chapters_for != self.current_path and duration > 1:
+                self._update_chapters(duration)
             if self._format_path != self.current_path:
                 self._update_format_label()
             if self._enhance_for != self.current_path:
@@ -3002,6 +3210,7 @@ class MediaWindow(QMainWindow):
             if self.player.idle_active:
                 return
             target = self.progress_slider.value() if value is None else value
+            self._output_watch.mark_seek(time.monotonic())
             self.player.seek(target, reference="absolute", precision="exact" if exact else "keyframes")
         except Exception:          # noqa: BLE001
             log.debug("Seek ignored", exc_info=True)
@@ -3241,6 +3450,31 @@ class MediaWindow(QMainWindow):
             h = 0
         self.welcome_widget.set_tv_scale(tv_scale(self.settings.get("large_buttons", "auto"),
                                                   self._is_fullscreen, h))
+        # 8.5.0: the fullscreen control bar and playlist drawer grow too (at most 2x, so the bar still
+        # fits). Only in fullscreen: the normal window keeps its sizes even with "Always big".
+        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h)) if self._is_fullscreen else 1.0
+        self._apply_fs_scale(f)
+
+    def _apply_fs_scale(self, f):
+        if abs(f - self._fs_scale) < 0.01:
+            return
+        self._fs_scale = f
+        sheet = tv_bar_stylesheet(f)
+        self.control_panel_widget.setStyleSheet(sheet)
+        self.right_panel.setStyleSheet(sheet)
+        if self._base_icon_sizes is None:       # the normal icon (and fixed button) sizes, read once
+            self._base_icon_sizes = {
+                b: (b.iconSize(), b.size() if b.minimumSize() == b.maximumSize() else None)
+                for w in (self.control_panel_widget, self.right_panel) for b in w.findChildren(QPushButton)}
+        for b, (size, fixed) in self._base_icon_sizes.items():
+            b.setIconSize(QSize(round(size.width() * f), round(size.height() * f)))
+            if fixed is not None:
+                b.setFixedSize(round(fixed.width() * f), round(fixed.height() * f))
+        vpx = round(ICON_PX * f)
+        self.volume_label.setPixmap(make_icon("volume", icon_color(self._high_contrast), ICON_PX).pixmap(vpx, vpx))
+        self._bar_widths = None                 # fonts changed: measure the control row again
+        self._bar_mode = None
+        QTimer.singleShot(0, self._update_bar_mode)
 
     def set_large_buttons(self, value):
         if value not in LARGE_BUTTON_MODES:
@@ -3454,6 +3688,11 @@ class MediaWindow(QMainWindow):
         self.current_index = index
         self._played_paths.add(path)
         self._last_tick_key = None
+        self._clear_ab_loop()                     # a new file starts without A-B repeat
+        self._output_watch.reset()                # and the output watch measures afresh
+        self._start_stuck_since = None
+        self._chapters_for, self._chapter_times = None, []
+        self.progress_slider.set_marks(())
 
         v = self.model.view_row(index)
         if v >= 0:
@@ -3815,10 +4054,40 @@ class MediaWindow(QMainWindow):
     def any_scan_running(self):
         return any(s is not None and s.isRunning() for s in [self.scanner, *self._old_scanners])
 
+    # ------------------------------------------------------------------ 8.5.0: restore last playlist (opt-in)
+    def set_restore_playlist(self, on):
+        """Settings > Restore the last playlist. Off by default; turning it off deletes the saved list."""
+        self.settings["restore_playlist"] = bool(on)
+        update_settings(restore_playlist=bool(on))
+        if on:
+            self._status("ALMP will open the last playlist when it starts (after the window is ready).")
+        else:
+            forget_last_playlist()
+            self._status("ALMP starts with an empty playlist again; the saved playlist was deleted.")
+
+    def restore_last_playlist(self):
+        """Called a moment after the window is shown (and only when no file was opened with ALMP):
+        load the saved list in the background, without starting to play."""
+        if (self._closing or not self.settings.get("restore_playlist") or self.store or self._scan_active
+                or self._pending):
+            return False
+        path = last_playlist_path()
+        if not path.is_file():
+            return False
+        log.info("Restoring the last playlist")
+        self.scan_targets([str(path)], external=False)
+        self._status("Opening your last playlist...")
+        return True
+
+    def _save_last_playlist(self):
+        if self.settings.get("restore_playlist") and self.store:
+            save_last_playlist(self.store.paths)
+
     def closeEvent(self, event):
         try:
             self._remember_position()
             self._save_settings()
+            self._save_last_playlist()
         except Exception:          # noqa: BLE001
             log.exception("Could not save settings")
         self._closing = True

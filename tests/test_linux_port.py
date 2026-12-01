@@ -199,6 +199,46 @@ def test_exclusive_audio_options_per_system():
                                                                             "audio_device": "auto"}
 
 
+def test_direct_hdmi_uses_32_bit_frames():
+    # 8.3.1: an Intel HDMI port refused 16-bit stereo (froze at 0:00); 32-bit frames carry it unchanged.
+    from almp import player
+    env = {}
+    o = player.mpv_options(1, audio_exclusive=True, platform="linux", environ=env, proc_version="Linux 7.0",
+                           audio_device="alsa/hdmi:CARD=HDMI,DEV=0")
+    assert o["audio_format"] == "s32" and o["audio_device"] == "alsa/hdmi:CARD=HDMI,DEV=0"
+    for dev in ("alsa/front:CARD=PCH,DEV=0", "alsa/hw:CARD=Dac,DEV=0", "alsa/iec958:CARD=PCH,DEV=0", ""):
+        assert "audio_format" not in player.exclusive_audio_options(True, dev, "linux")   # mpv chooses
+    assert "audio_format" not in player.exclusive_audio_options(False, "alsa/hdmi:x", "linux")
+    assert "audio_format" not in player.exclusive_audio_options(True, "", "win32")          # Windows untouched
+    assert "audio_format" not in player.mpv_options(1, platform="linux", environ=env, proc_version="Linux 7.0")
+
+
+def test_audio_format_is_never_a_value_mpv_refuses():
+    # 8.3.1 test build: mpv 0.37 refused audio-format "no" (option error -7, property -9), so with
+    # Exclusive audio through PipeWire mpv did not start at all. Only real formats may be sent.
+    from almp import player
+    for on in (True, False):
+        for dev in ("", "alsa/hdmi:CARD=HDMI,DEV=0", "alsa/front:CARD=PCH,DEV=0", "alsa/hw:CARD=Dac,DEV=0"):
+            for plat in ("linux", "win32"):
+                fmt = player.exclusive_audio_options(on, dev, plat).get("audio_format")
+                assert fmt in (None, "s32"), (on, dev, plat, fmt)
+
+
+def test_real_mpv_accepts_the_exclusive_options():
+    # Feed the options to the real engine (skipped where libmpv is not available).
+    from almp import player
+    if player.mpv is None or not hasattr(player.mpv, "MPV"):
+        pytest.skip("libmpv not available (or replaced by the test stub)")
+    for dev in ("", "alsa/hdmi:CARD=HDMI,DEV=0", "alsa/front:CARD=PCH,DEV=0"):
+        opts = player.exclusive_audio_options(True, dev, "linux")
+        m = player.mpv.MPV(vo="null", ao="null", config="no", **opts)
+        try:
+            if "audio_format" in opts:
+                assert m.audio_format == "s32"
+        finally:
+            m.terminate()
+
+
 def test_exclusive_devices_are_the_direct_ones():
     from almp import player
     listed = [{"name": "auto"}, {"name": "pipewire"}, {"name": "alsa/plughw:CARD=PCH,DEV=0"},
@@ -906,9 +946,10 @@ def test_exclusive_output_choice_and_busy_fallback(win, monkeypatch):  # noqa: F
     assert "busy" in said[-1] and win._exclusive_fallback
     win._handle_end_file("EOF")                                   # the music file ended without sound
     assert played == [0]
+    # 8.3.1: PipeWire (exclusive) refused too (another program plays): one more step, normal shared sound
     win._mpv_log("error", "cplayer", "Could not open/initialize audio device -> no sound.")
     qapp_.processEvents()
-    assert len(said) == 1                                         # only once
+    assert len(said) == 2 and "shared" in said[-1] and props["audio-exclusive"] == "no"
     d.close()
     win.settings["audio_exclusive"] = False
 
@@ -924,3 +965,213 @@ def test_menu_entry_covers_the_types_linux_gives_almps_files():
     assert needed <= set(pl.MIME_TYPES)
     assert len(pl.MIME_TYPES) == len(set(pl.MIME_TYPES))          # no doubles
     assert "MimeType=" + ";".join(pl.MIME_TYPES) + ";" in pl.desktop_entry_text("/opt/ALMP/ALMP")
+
+
+# --- 8.3.1: Exclusive audio falls back step by step, honest messages, remote Back ---
+
+def test_audio_fallback_goes_down_to_the_normal_shared_output():
+    from almp import player
+    stage, opts, label = player.audio_fallback_step(0, "alsa/hdmi:CARD=HDMI,DEV=0")
+    assert stage == 1 and opts == {"audio_exclusive": "yes", "audio_device": "auto"} and "exclusive" in label
+    stage, opts, label = player.audio_fallback_step(1, "alsa/hdmi:CARD=HDMI,DEV=0")
+    assert stage == 2 and opts == {"audio_exclusive": "no", "audio_device": "auto"} and "shared" in label
+    # "Through PipeWire (exclusive)" chosen (no device): straight to shared, which always works
+    assert player.audio_fallback_step(0, "")[0] == 2
+    assert player.audio_fallback_step(2, "") is None
+    for st in (0, 1):
+        assert "audio_format" not in player.audio_fallback_step(st, "alsa/hdmi:x")[1]   # never a refused value
+
+
+def test_remote_back_closes_the_drawer_then_leaves_fullscreen():
+    from almp.logic import back_action
+    assert back_action(True, True) == "close_drawer"
+    assert back_action(True, False) == "leave_fullscreen"
+    assert back_action(False, True) is None and back_action(False, False) is None
+
+
+@qt
+def test_exclusive_fallback_steps_and_only_claims_sound_when_the_clock_runs(win, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sys, "platform", "linux")
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = "alsa/hdmi:CARD=HDMI,DEV=0"
+    win._check_exclusive_output()                     # Direct device busy
+    assert win.player.props["audio-exclusive"] == "yes" and win.player.props["audio-device"] == "auto"
+    assert "trying" in win.status_label.text() and "Sound now plays" not in win.status_label.text()
+    win._check_exclusive_output()                     # PipeWire exclusive also refused (another program plays)
+    assert win.player.props["audio-exclusive"] == "no"
+    win._confirm_audio_fallback(0.0)                  # clock still at 0: no "it works" message yet
+    assert "Sound now plays" not in win.status_label.text()
+    win._confirm_audio_fallback(1.2)                  # clock runs: now say so
+    assert "Sound now plays through the normal shared output" in win.status_label.text()
+    win._check_exclusive_output()                     # even the normal output failed: say that honestly
+    assert "could not open any sound output" in win.status_label.text()
+    win.set_audio_exclusive(True)                     # choosing again in Settings starts over
+    assert win._audio_fallback_stage == 0
+
+
+@qt
+def test_stuck_clock_triggers_the_fallback(win, monkeypatch):  # noqa: F811
+    from almp import ui
+    monkeypatch.setattr(sys, "platform", "linux")
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = ""
+    win.player.idle_active = False
+    win.player.pause = False
+    win.player.seeking = False
+    win.player.paused_for_cache = False
+    win.player.current_ao = "pipewire"
+    from almp.player import STALL_SECONDS
+    clock = [100.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: clock[0])
+    win._check_stall(0.0)
+    clock[0] += STALL_SECONDS - 0.5
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 0             # not yet
+    clock[0] += 1.0
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 2 and win.player.props["audio-exclusive"] == "no"
+    win.player.pause = True                           # paused by the user: never a "stall"
+    clock[0] += 60
+    win._check_stall(0.0)
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 2
+
+
+@qt
+def test_backspace_in_fullscreen_leaves_it_but_still_deletes_in_search(win, monkeypatch):  # noqa: F811
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication.instance()
+    calls = []
+    monkeypatch.setattr(win, "_toggle_fullscreen", lambda: calls.append("fs"))
+    monkeypatch.setattr(win, "_toggle_fs_playlist", lambda: calls.append("drawer"))
+    win._is_fullscreen, win._fs_drawer_wanted = True, True
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Back, Qt.KeyboardModifier.NoModifier))
+    win._fs_drawer_wanted = False
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier))
+    assert calls == ["drawer", "fs"]
+    win._is_fullscreen = False
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier))
+    assert calls == ["drawer", "fs"]                  # normal window: nothing happens
+    win.search_edit.setText("abc")                    # a text box keeps its Backspace
+    win.search_edit.setFocus()
+    app.sendEvent(win.search_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace,
+                                              Qt.KeyboardModifier.NoModifier))
+    assert win.search_edit.text() == "ab"
+
+
+def test_output_watch_catches_drift_and_missing_output_but_not_seeks():
+    from almp.player import OutputWatch
+
+    def run(watch, steps, rate=1.0, ao=True, has_audio=True, start=10.0, jump_at=None):
+        t, pos = 0.0, start
+        for i in range(steps):
+            t += 0.25
+            pos += 0.25 * rate
+            if jump_at is not None and i == jump_at:
+                watch.mark_seek(t)                         # ALMP's own seek (arrow key, seek bar...)
+                pos += 60                                  # the user seeks a minute ahead
+            r = watch.feed(t, pos, 1.0, ao, has_audio)
+            if r:
+                return r, t
+        return None, t
+
+    assert run(OutputWatch(), 80)[0] is None                       # normal: 20 s, nothing
+    assert run(OutputWatch(), 80, rate=1.6)[0] == "drift"          # seen in the Debian VM
+    assert run(OutputWatch(), 80, rate=0.45)[0] == "drift"         # seen in the Ubuntu VM
+    assert run(OutputWatch(), 80, rate=1.1)[0] is None             # small differences are fine
+    reason, t = run(OutputWatch(), 80, ao=False)
+    assert reason == "no_ao" and t <= 2.5                         # no sound output for 2 s
+    assert run(OutputWatch(), 80, ao=False, has_audio=False)[0] is None   # a video without sound
+    assert run(OutputWatch(), 80, jump_at=20)[0] is None           # a seek is not "drift"
+    reason, _t = run(OutputWatch(), 80, rate=0.0)
+    assert reason == "stuck"
+
+
+def test_output_watch_catches_a_racing_clock_and_a_flickering_output():
+    # Ubuntu VM, 8.5.0 test build: the clock raced at ~9x (2.3 s of track per 0.25 s look) and the output
+    # flickered on now and then; the first OutputWatch took every jump for a seek and never fired.
+    from almp.player import OutputWatch
+    w, t, pos, reason = OutputWatch(), 0.0, 12.0, None
+    for i in range(40):
+        t += 0.25
+        pos += 2.3
+        reason = w.feed(t, pos, 1.0, ao_present=(i % 5 == 0), has_audio=True)
+        if reason:
+            break
+    assert reason in ("drift", "no_ao") and t <= 2.0                  # caught within 2 s
+    # flickering output alone (clock at normal speed): more than half the time without an output
+    w, t, pos, reason = OutputWatch(), 0.0, 5.0, None
+    for i in range(40):
+        t += 0.25
+        pos += 0.25
+        reason = w.feed(t, pos, 1.0, ao_present=(i % 3 == 0), has_audio=True)
+        if reason:
+            break
+    assert reason == "no_ao" and t <= 4.5
+    # ALMP's own seek forward (arrow key, seek bar, chapter) is not a racing clock
+    w, t, pos = OutputWatch(), 0.0, 5.0
+    for i in range(40):
+        t += 0.25
+        pos += 0.25
+        if i == 10:
+            w.mark_seek(t)
+            pos += 60
+        assert w.feed(t, pos, 1.0) is None
+
+
+@qt
+def test_a_file_that_never_starts_triggers_the_fallback(win, monkeypatch):  # noqa: F811
+    # Media PC, 8.5.0 test: another program played, the film sat at 00:00 before its first picture (mpv
+    # "loading"), and the output watch never ran. Now: 7 s at 0 while not paused -> next fallback step.
+    from almp import ui
+    from almp.player import START_STUCK_SECONDS
+    monkeypatch.setattr(sys, "platform", "linux")
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = ""
+    win.player.idle_active = False
+    win.player.pause = False
+    win.player.seeking = True                          # mpv still loading
+    clock = [50.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: clock[0])
+    win._check_stall(0.0)
+    clock[0] += START_STUCK_SECONDS - 1
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 0
+    clock[0] += 1.5
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 2 and win.player.props["audio-exclusive"] == "no"
+    win.player.pause = True                            # paused by the user at 00:00: never "stuck"
+    win._audio_fallback_stage = 0
+    clock[0] += 60
+    win._check_stall(0.0)
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 0
+
+
+def test_linux_offers_the_standard_surround_layouts():
+    # Media PC, 8.5.0: a 5.1(side) film through PipeWire's 5.1 (rear) output landed on the wrong speakers.
+    from almp import player
+    o = player.mpv_options(1, platform="linux", environ={}, proc_version="Linux 7.0")
+    assert o["audio_channels"] == "7.1,5.1,stereo"
+    assert "audio_channels" not in player.mpv_options(1, platform="win32")      # Windows unchanged
+
+
+@qt
+def test_a_file_that_never_started_is_opened_again_with_shared_sound(win, monkeypatch):  # noqa: F811
+    # VM + Media PC: switching the output in place left a never-started video at 00:00. It is re-opened.
+    from almp import ui
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ui.QTimer, "singleShot", lambda ms, fn: fn())
+    played = []
+    monkeypatch.setattr(win, "play_index", lambda i, *a, **k: played.append(i))
+    monkeypatch.setattr(type(win), "current_path", property(lambda self: "/v/film.mkv"))
+    monkeypatch.setattr(type(win), "current_index", property(lambda self: 0), raising=False)
+    monkeypatch.setattr(win, "store", ["/v/film.mkv"])
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = "alsa/hdmi:CARD=HDMI,DEV=0"
+    win._audio_fallback_stage = 0
+    win._check_exclusive_output(never_started=True)
+    assert win._audio_fallback_stage == 2 and win.player.props["audio-exclusive"] == "no"   # straight to shared
+    assert played == [0] and ("ao-reload",) not in win.player.commands                     # re-opened

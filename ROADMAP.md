@@ -3,6 +3,19 @@
 ALMP is free software for people who just want to press play. This roadmap shows where the project is heading.
 Plans can change - open an issue or a discussion if something matters to you.
 
+## v8.5.0 (in testing) - TV, chapters, sound
+- [x] TV-size fullscreen control bar and playlist drawer (closes the open v8.2.0 item)
+- [x] Chapter marks on the seek bar, Previous/Next chapter (Ctrl+Left/Right); A-B repeat (B)
+- [x] Sound presets (More bass, Clearer voices, Night), never with Exclusive audio
+- [x] Optional "Open the last playlist when ALMP starts" (off by default, loads after the window is open)
+- [x] Remote Back button / Backspace in fullscreen; follow Windows Contrast themes
+- [x] Linux Exclusive audio: no more 0:00 freezes (16-bit stereo on HDMI; another program playing)
+- [ ] Narrator check of the main buttons in the release checklist
+
+## Later
+- [ ] Code signing (SignPath reapply) and Scoop submission: not now (Alexander, 2026-12-01)
+- [ ] Not planned: seek-bar thumbnail previews (a second decoder running = lag on older PCs)
+
 ## Done (v8.2.1) - fullscreen fix
 - [x] The title bar (minimise, maximise, close) is always back after leaving fullscreen
 

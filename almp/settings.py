@@ -5,7 +5,8 @@
 
 Rules that never change:
   * The loop mode is never saved (always Off at start).
-  * The playlist is never saved (ALMP always starts clean).
+  * The playlist is not saved (ALMP starts clean), unless the user turns on "restore_playlist" (8.5.0,
+    off by default): then it is written to last-playlist.m3u8 next to this file on close.
   * Keys written by older versions keep working; unknown keys are kept as they are.
 """
 import json
@@ -50,6 +51,8 @@ ENHANCE_CHOICES = [("Automatic (built-in FSRCNNX, low-quality videos only)", "au
                    ("Off", "off")]
 REPLAYGAIN_CHOICES = [("Automatic (album or track volume)", "auto"), ("Track volume", "track"),
                       ("Album volume", "album"), ("Off", "off")]
+SOUND_PRESET_CHOICES = [("Off (sound as it is)", "off"), ("More bass", "bass"),
+                        ("Clearer voices", "voice"), ("Night (softer loud parts)", "night")]
 
 DEFAULTS = {
     "volume": 100,
@@ -78,7 +81,52 @@ DEFAULTS = {
     "enhance": "auto",             # v8.2.7: picture sharpening for low-quality videos: auto / own / off
     "replaygain": "off",           # v8.2.7: ReplayGain tags: auto / track / album / off. Off by default:
                                    # with a partly tagged library it makes the tagged albums quieter
+    "sound_preset": "off",         # v8.5.0: off / bass / voice / night (never with Exclusive audio)
+    "restore_playlist": False,     # v8.5.0: opt-in: reload the last playlist after the window is up
+    "follow_system_contrast": True,  # v8.5.0: Windows Contrast theme on -> ALMP's high contrast too
 }
+
+
+def wanted_high_contrast(settings, system_on):
+    """ALMP's own choice, or Windows' Contrast theme when "follow" is on (8.5.0). Only the user's own
+    choice is ever saved, so turning the Windows theme off again brings ALMP back as it was."""
+    return bool(settings.get("high_contrast")) or (bool(settings.get("follow_system_contrast", True))
+                                                   and bool(system_on))
+
+
+LAST_PLAYLIST_NAME = "last-playlist.m3u8"     # 8.5.0: only written when "Restore last playlist" is on
+
+
+def last_playlist_path(folder=None):
+    return (Path(folder) if folder is not None else SETTINGS_DIR) / LAST_PLAYLIST_NAME
+
+
+def save_last_playlist(paths, folder=None):
+    """Write the playlist for the next start (through a temporary file). Returns True when written."""
+    target = last_playlist_path(folder)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write("#EXTM3U\n")
+            f.writelines(p + "\n" for p in paths)
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        log.warning("Could not save the last playlist", exc_info=True)
+        return False
+
+
+def forget_last_playlist(folder=None):
+    """Delete the saved playlist (when the option is turned off). Returns True when a file was removed."""
+    try:
+        last_playlist_path(folder).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        log.warning("Could not remove the saved playlist", exc_info=True)
+        return False
 
 
 def remove_legacy_history_files(folder=None):
@@ -196,6 +244,10 @@ def effective_settings(raw):
     out["audio_exclusive_device"] = dev if isinstance(dev, str) and dev.startswith("alsa/") else ""
     rg = raw.get("replaygain", "off")
     out["replaygain"] = rg if rg in {v for _l, v in REPLAYGAIN_CHOICES} else "off"
+    sp = raw.get("sound_preset", "off")
+    out["sound_preset"] = sp if sp in {v for _l, v in SOUND_PRESET_CHOICES} else "off"
+    out["restore_playlist"] = _as_bool(raw.get("restore_playlist", False), False)
+    out["follow_system_contrast"] = _as_bool(raw.get("follow_system_contrast", True), True)
     return out
 
 

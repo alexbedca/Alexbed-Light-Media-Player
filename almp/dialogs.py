@@ -33,6 +33,7 @@ from .settings import (
     LOG_MODE_CHOICES,
     REPLAYGAIN_CHOICES,
     SCALE_CHOICES,
+    SOUND_PRESET_CHOICES,
     SUBTITLE_SIZE_CHOICES,
     UPSCALING_CHOICES,
     VIDEO_SIZE_CHOICES,
@@ -71,9 +72,12 @@ REPLAYGAIN_NOTE = ("Uses the volume levels stored in the files (ReplayGain tags)
 KEYBOARD_ROWS = [
     ("Space", "Play / pause"),
     ("F  /  Esc", "Fullscreen / leave fullscreen"),
+    ("Backspace / remote Back", "In fullscreen: close the playlist, then leave fullscreen"),
     ("Left / Right", "Go back / forward 5 seconds"),
     ("Up / Down", "Volume (in the playlist: move up and down the list)"),
     ("Page Up / Page Down", "Previous / next track"),
+    ("Ctrl+Left / Ctrl+Right", "Previous / next chapter (files with chapters show marks on the seek bar)"),
+    ("B", "A-B repeat: press at the start, again at the end of a part; a third time stops it"),
     ("M", "Mute"),
     ("A", "Video size: Fit, Fill, Stretch"),
     ("S", "Save a picture of the video (in your Pictures folder)"),
@@ -309,9 +313,16 @@ class SettingsDialog(QDialog):
         # --- Look and size ---
         lay.addWidget(_section("Look and size"))
         self.hc = QCheckBox("High contrast (black, white and yellow)")
-        self.hc.setChecked(bool(s["high_contrast"]))
+        self.hc.setChecked(bool(getattr(win, "_high_contrast", s["high_contrast"])))
         self.hc.toggled.connect(win.set_high_contrast)
         lay.addWidget(self.hc)
+        if not IS_LINUX:
+            self.follow_contrast = QCheckBox("Also turn it on when a Windows Contrast theme is on")
+            self.follow_contrast.setChecked(bool(s.get("follow_system_contrast", True)))
+            self.follow_contrast.setToolTip("Windows Settings > Accessibility > Contrast themes. ALMP then starts in "
+                                            "high contrast too.\nTurn this off to choose ALMP's look yourself.")
+            self.follow_contrast.toggled.connect(win.set_follow_system_contrast)
+            lay.addWidget(self.follow_contrast)
         row = QHBoxLayout()
         lbl = QLabel("Interface size:")
         self.scale = QComboBox()
@@ -322,7 +333,7 @@ class SettingsDialog(QDialog):
         lbl.setBuddy(self.scale)
         self.apply_scale = QPushButton("Apply now (restarts ALMP)")
         self.apply_scale.setToolTip("ALMP closes and opens again at the new size.\n"
-                                    "The playlist is not kept: ALMP always starts clean.")
+                                    "The playlist is not kept, unless \"Open the last playlist\" is on (Playback).")
         self.apply_scale.clicked.connect(self._apply_scale_now)
         self.scale.currentIndexChanged.connect(self._scale_changed)
         row.addWidget(lbl)
@@ -330,23 +341,24 @@ class SettingsDialog(QDialog):
         row.addWidget(self.apply_scale)
         lay.addLayout(row)
         row = QHBoxLayout()
-        lbl = QLabel("Start screen in fullscreen:")
+        lbl = QLabel("TV size in fullscreen:")
         self.large = QComboBox()
         for label, _v in LARGE_BUTTON_CHOICES:
             self.large.addItem(label)
         cur = [v for _l, v in LARGE_BUTTON_CHOICES].index(s["large_buttons"])
         self.large.setCurrentIndex(cur)
-        self.large.setAccessibleName("Start screen size in fullscreen")
+        self.large.setAccessibleName("TV size in fullscreen")
         lbl.setBuddy(self.large)
         self.large.currentIndexChanged.connect(
             lambda i: win.set_large_buttons(LARGE_BUTTON_CHOICES[i][1]))
         row.addWidget(lbl)
         row.addWidget(self.large, 1)
         lay.addLayout(row)
-        lay.addWidget(_note("Big buttons and text on a TV or large screen. Automatic makes them bigger "
-                            "only in fullscreen; no restart needed."))
-        self.scale_note = _note("The size changes after ALMP restarts. Your playlist is not kept "
-                                "when it restarts (ALMP always starts clean).")
+        lay.addWidget(_note("Big text and buttons on a TV or large screen: the start screen, the controls and "
+                            "the playlist in fullscreen. Automatic makes them bigger only in fullscreen (up to "
+                            "twice the size); Never keeps the normal sizes. No restart needed."))
+        self.scale_note = _note("The size changes after ALMP restarts. Your playlist is not kept when it "
+                                "restarts, unless \"Open the last playlist\" is on (Playback).")
         lay.addWidget(self.scale_note)
         lay.addWidget(_line())
 
@@ -437,6 +449,23 @@ class SettingsDialog(QDialog):
         self.normalize.toggled.connect(win.set_normalize_volume)
         lay.addWidget(self.normalize)
 
+        row = QHBoxLayout()
+        lbl = QLabel("Sound preset:")
+        self.sound_preset = QComboBox()
+        sp_values = [v for _l, v in SOUND_PRESET_CHOICES]
+        for label, _v in SOUND_PRESET_CHOICES:
+            self.sound_preset.addItem(label)
+        sp = s.get("sound_preset", "off")
+        self.sound_preset.setCurrentIndex(sp_values.index(sp) if sp in sp_values else 0)
+        self.sound_preset.setAccessibleName("Sound preset")
+        self.sound_preset.currentIndexChanged.connect(lambda i: win.set_sound_preset(sp_values[i]))
+        lbl.setBuddy(self.sound_preset)
+        row.addWidget(lbl)
+        row.addWidget(self.sound_preset, 1)
+        lay.addLayout(row)
+        lay.addWidget(_note("For laptop speakers and headphones. Off while Exclusive audio (bit-perfect) is on, "
+                            "so music through a DAC or receiver stays untouched."))
+
         self.boost = QCheckBox("Allow the volume to go up to 150% (for quiet files)")
         self.boost.setChecked(bool(s["volume_boost"]))
         self.boost.toggled.connect(win.set_volume_boost)
@@ -445,7 +474,7 @@ class SettingsDialog(QDialog):
         self.resume = QCheckBox("Continue long files (20 minutes or more) where I stopped")
         self.resume.setChecked(bool(s["resume_long_files"]))
         self.resume.setToolTip("Off by default. Only for films, audiobooks and talks of 20 minutes or more.\n"
-                               "ALMP still never remembers your playlist.")
+                               "It does not keep your playlist (that is the option below).")
         self.resume.toggled.connect(win.set_resume_long_files)
         lay.addWidget(self.resume)
         row = QHBoxLayout()
@@ -454,6 +483,14 @@ class SettingsDialog(QDialog):
         self.forget.clicked.connect(win.forget_resume_positions)
         row.addWidget(self.forget)
         lay.addLayout(row)
+        self.restore_playlist = QCheckBox("Open the last playlist when ALMP starts")
+        self.restore_playlist.setChecked(bool(s.get("restore_playlist", False)))
+        self.restore_playlist.setToolTip("Off by default. The list loads a moment after the window is open, so\n"
+                                         "ALMP starts just as fast. Nothing starts playing by itself.")
+        self.restore_playlist.toggled.connect(win.set_restore_playlist)
+        lay.addWidget(self.restore_playlist)
+        lay.addWidget(_note("Off: ALMP starts with an empty list (fastest). On: the list is saved in ALMP's Data "
+                            "folder when you close ALMP; turning it off deletes it."))
 
         row = QHBoxLayout()
         lbl = QLabel("Video upscaling:")

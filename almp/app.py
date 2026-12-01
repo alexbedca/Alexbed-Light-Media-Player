@@ -30,7 +30,13 @@ from .paths import (
     legacy_log_dir,
     legacy_settings_dir,
 )
-from .settings import effective_settings, load_settings, migrate_settings_file, remove_legacy_history_files
+from .settings import (
+    effective_settings,
+    load_settings,
+    migrate_settings_file,
+    remove_legacy_history_files,
+    wanted_high_contrast,
+)
 
 # --- Linux: embed mpv through X11 ---
 FORCED_XCB = False
@@ -172,6 +178,15 @@ def engine_missing_message(error, platform=None, bundled=False):
             "mpv-2.dll, restore it there.\n\nDetails: " + str(error))
 
 
+def _start_cleanup():
+    import threading
+
+    from .cleanup import run_cleanup
+    from .paths import get_log_dir, get_settings_dir
+    threading.Thread(target=run_cleanup, args=(get_settings_dir(), get_log_dir()), daemon=True,
+                     name="almp-cleanup").start()
+
+
 def main(argv=None):
     argv = list(sys.argv if argv is None else argv)
     _folder, _portable, _moved, log_mode = prepare_data_folder()
@@ -257,7 +272,7 @@ def main(argv=None):
 
     from .theme import stylesheet
     settings = migrate_settings_file()
-    app.setStyleSheet(stylesheet(bool(settings["high_contrast"])))
+    app.setStyleSheet(stylesheet(wanted_high_contrast(settings, pw.system_high_contrast())))
 
     icon_path = get_app_icon_path()
     if icon_path:
@@ -282,6 +297,14 @@ def main(argv=None):
         if len(cli_paths) == 1 and os.path.isfile(cli_paths[0]):
             window.set_playlist_panel(False, auto=True)     # one file double-clicked: all room for the video
         window.open_external(cli_paths, wait_ms=0)
+    elif settings.get("restore_playlist"):
+        # 8.5.0 opt-in: the saved list loads a moment after the window is up, so start-up stays as fast.
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(800, window.restore_last_playlist)
+    # 8.5.0: delete ALMP's own old leftovers (shader cache, a log kept after an error) in the background,
+    # a few seconds after start, so the window and the first track are never slower.
+    from PyQt6.QtCore import QTimer as _QTimer
+    _QTimer.singleShot(5000, _start_cleanup)
     window.attach_ipc_server(ipc)
     rc = app.exec()
     log_mode = window.settings.get("log_mode", log_mode)
