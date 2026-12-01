@@ -121,6 +121,7 @@ from .media import (
     file_ext,
     is_audio_path,
     screen_text,
+    source_file,
     write_playlist_file,
 )
 from .mpris import LinuxMediaControls
@@ -727,7 +728,7 @@ class MediaWindow(QMainWindow):
             # The song's own title/artist/album tags when it has them (the file name otherwise).
             if getattr(self, "_mpris_info_path", None) != path:
                 self._mpris_info_path = path
-                self._mpris_info = (audio_tags(path) if audio else {}, self._mpris_art_url(path, audio))
+                self._mpris_info = (audio_tags(source_file(path)) if audio else {}, self._mpris_art_url(path, audio))
             tags, art_url = self._mpris_info
             mc.set_track(tags.get("title") or display_title(path), video=not audio, artist=tags.get("artist"),
                          art_url=art_url, album=tags.get("album"))
@@ -3377,7 +3378,7 @@ class MediaWindow(QMainWindow):
         if not isinstance(params, dict) or not params.get("samplerate"):
             return                          # mpv has not opened the sound yet: try again next tick
         bits, rate = self._tag_format or (None, None)
-        text = audio_format_text(file_ext(path), codec, rate or params.get("samplerate"), bits,
+        text = audio_format_text(file_ext(source_file(path)), codec, rate or params.get("samplerate"), bits,
                                  params.get("format"))
         self._format_path = path
         self.format_label.setText(text)
@@ -3692,8 +3693,8 @@ class MediaWindow(QMainWindow):
                 self,
                 "Select Media Files",
                 "",
-                "Media Files (" + " ".join("*" + e for e in sorted(SUPPORTED_EXTENSIONS | PLAYLIST_EXTENSIONS)) + ");;"
-                "Audio (" + " ".join("*" + e for e in sorted(AUDIO_EXTENSIONS)) + ");;"
+                "Media Files (" + " ".join("*" + e for e in sorted(SUPPORTED_EXTENSIONS | PLAYLIST_EXTENSIONS)) + " *.cue);;"
+                "Audio (" + " ".join("*" + e for e in sorted(AUDIO_EXTENSIONS)) + " *.cue);;"
                 "Video (" + " ".join("*" + e for e in sorted(VIDEO_EXTENSIONS)) + ");;All Files (*)"
             )
         if files:
@@ -3906,7 +3907,7 @@ class MediaWindow(QMainWindow):
         self._tag_format = None
         self.format_label.hide()
         if is_audio_path(path):
-            pixmap, self._tag_format = self._read_audio_file(path)
+            pixmap, self._tag_format = self._read_audio_file(source_file(path))   # .cue: its album file
             self._sync_video_overlays()
             if pixmap:
                 self.audio_art_label.setPixmap(pixmap.scaled(

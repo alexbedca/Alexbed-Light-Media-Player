@@ -350,3 +350,79 @@ def test_click_on_the_time_switches_and_is_remembered(win, monkeypatch, qapp):  
     assert win.time_label.text() == "-02:50 / 04:00"
     QTest.mouseClick(win.time_label, Qt.MouseButton.LeftButton)
     assert win.time_label.text() == "01:10 / 04:00" and settings.load_settings()["time_display"] == "elapsed"
+
+
+# ------------------------------------------------------------------ 8. .cue album sheets
+
+CUE = ('PERFORMER "Band"\nTITLE "Album"\nFILE "{name}" WAVE\n  TRACK 01 AUDIO\n    TITLE "One"\n'
+       '    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE "Two"\n    INDEX 01 03:10:00\n')
+
+
+def _album(folder, audio="album.flac", cue="album.cue", text=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / audio).write_bytes(b"fLaC")
+    (folder / cue).write_text(text if text is not None else CUE.format(name=audio), encoding="utf-8")
+
+
+def test_cue_file_names():
+    from almp.media import cue_file_names
+    assert cue_file_names(CUE.format(name="a b.flac")) == ["a b.flac"]
+    assert cue_file_names('FILE album.wav WAVE\nfile "C:\\Rips\\x.flac" WAVE') == ["album.wav", "x.flac"]
+    assert cue_file_names("REM nothing") == []
+
+
+def test_a_folder_with_album_flac_and_album_cue_lists_the_album_once(tmp_path):
+    from almp.scanner import iter_folder
+    _album(tmp_path / "Album")
+    (tmp_path / "Album" / "cover.jpg").write_bytes(b"x")
+    (tmp_path / "Album" / "bonus.mp3").write_bytes(b"x")
+    found = [p.replace("\\", "/").rsplit("/", 1)[-1] for p in iter_folder(str(tmp_path))]
+    assert found == ["album.cue", "bonus.mp3"]
+
+
+def test_cue_sheets_that_do_not_fit_are_ignored(tmp_path):
+    from almp.scanner import iter_folder
+
+    def names(folder):
+        return sorted(p.replace("\\", "/").rsplit("/", 1)[-1] for p in iter_folder(str(folder)))
+
+    _album(tmp_path / "missing", text=CUE.format(name="other.flac"))          # names a file that is not there
+    assert names(tmp_path / "missing") == ["album.flac"]
+    two = CUE.format(name="cd1.flac") + 'FILE "cd2.flac" WAVE\n  TRACK 03 AUDIO\n    INDEX 01 00:00:00\n'
+    _album(tmp_path / "multi", audio="cd1.flac", text=two)                     # several files: left alone
+    (tmp_path / "multi" / "cd2.flac").write_bytes(b"x")
+    assert names(tmp_path / "multi") == ["cd1.flac", "cd2.flac"]
+    _album(tmp_path / "notmusic", audio="album.flac", text=CUE.format(name="album.bin"))
+    (tmp_path / "notmusic" / "album.bin").write_bytes(b"x")                     # a CD image, not music
+    assert names(tmp_path / "notmusic") == ["album.flac"]
+    (tmp_path / "lonely").mkdir()
+    (tmp_path / "lonely" / "lonely.cue").write_text("REM", encoding="utf-8")   # a cue alone: nothing listed
+    assert names(tmp_path / "lonely") == []
+
+
+def test_two_cue_sheets_for_one_file_list_it_once_and_case_does_not_matter(tmp_path):
+    from almp.scanner import iter_folder
+    _album(tmp_path, audio="Album.FLAC", cue="a.cue", text=CUE.format(name="album.flac"))
+    (tmp_path / "b.cue").write_text(CUE.format(name="ALBUM.flac"), encoding="cp1252")
+    found = [p.replace("\\", "/").rsplit("/", 1)[-1] for p in iter_folder(str(tmp_path))]
+    assert found == ["a.cue"]
+
+
+def test_a_cue_sheet_in_cp1252_is_read(tmp_path):
+    from almp.media import cue_audio_file
+    _album(tmp_path, audio="Caf\u00e9.flac", text="")
+    (tmp_path / "album.cue").write_bytes(CUE.format(name="Caf\u00e9.flac").encode("cp1252"))
+    assert cue_audio_file(str(tmp_path / "album.cue")).endswith("Caf\u00e9.flac")
+
+
+def test_a_cue_opened_by_itself_is_added_and_counts_as_music(tmp_path):
+    from almp.media import is_audio_path, source_file
+    from almp.scanner import iter_targets
+    from almp.store import KIND_AUDIO, kind_of
+    _album(tmp_path)
+    cue = str(tmp_path / "album.cue")
+    assert list(iter_targets([cue])) == [cue]
+    assert is_audio_path(cue) and kind_of(cue) == KIND_AUDIO
+    assert source_file(cue) == str(tmp_path / "album.flac") and source_file("x.mp3") == "x.mp3"
+    (tmp_path / "bad.cue").write_text("REM", encoding="utf-8")
+    assert list(iter_targets([str(tmp_path / "bad.cue")])) == []
