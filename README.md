@@ -17,13 +17,13 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.5.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.6.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
 
-**New in 8.6.0 (draft, not released):** brightness / contrast / gamma, frame by frame (`.` and `,`), audio
+**New in 8.6.0:** brightness / contrast / gamma, frame by frame (`.` and `,`), audio
 and subtitle sync in 0.1 s steps and *Load subtitle file...* in the video right-click menu; an optional
 *Deband* setting (off by default); click the time for the time left; albums with a `.cue` sheet are listed
 once with the songs as chapters; light mode no longer slows the start when `QT_QPA_PLATFORM` is set.
-See the [draft release notes](docs/release-notes/v8.6.0.md).
+See the [release notes](docs/release-notes/v8.6.0.md).
 
 **New in 8.5.0:** TV-size controls and playlist in fullscreen; chapter marks and Previous/Next chapter
 (Ctrl+Left/Right); A-B repeat (B); sound presets (More bass, Clearer voices, Night); an optional "Open the
@@ -158,8 +158,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.5.0-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.5.0-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.6.0-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.6.0-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 
