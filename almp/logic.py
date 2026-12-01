@@ -409,3 +409,15 @@ def local_subtitle_file(path, isfile=None):
     if "://" in low or low.startswith(("http:", "https:", "ftp:", "data:", "memory:")):
         return False
     return low.endswith(SUBTITLE_EXTENSIONS) and bool(isfile(path))
+
+
+# ------------------------------------------------------------------ 8.6.0: elapsed / remaining time
+TIME_DISPLAY_MODES = ("elapsed", "remaining")
+
+
+def time_text(position, duration, mode="elapsed"):
+    """The time label: "01:05 / 04:00" (elapsed) or "-02:55 / 04:00" (remaining)."""
+    if mode == "remaining":
+        left = max(0, int(duration or 0) - int(max(0, position or 0)))
+        return f"-{fmt_time(left)} / {fmt_time(duration)}"
+    return f"{fmt_time(position)} / {fmt_time(duration)}"

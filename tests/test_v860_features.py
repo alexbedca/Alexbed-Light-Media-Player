@@ -312,3 +312,41 @@ def test_load_subtitle_menu_item_opens_the_file_dialog(win, monkeypatch, tmp_pat
     subs = [a for a in shown[-1].actions() if a.text() == "Subtitles"][0].menu()
     [a for a in subs.actions() if a.text() == "Load subtitle file..."][0].trigger()
     assert asked and asked[0][2].replace("\\", "/") == "/v" and added == [str(srt)]
+
+
+# ------------------------------------------------------------------ 7. elapsed / remaining time
+
+def test_time_text():
+    from almp.logic import time_text
+    assert time_text(65, 240) == "01:05 / 04:00"
+    assert time_text(65, 240, "remaining") == "-02:55 / 04:00"
+    assert time_text(250, 240, "remaining") == "-00:00 / 04:00"
+    assert time_text(10, 7200, "remaining") == "-1:59:50 / 2:00:00"
+
+
+def test_time_display_setting():
+    from almp.settings import DEFAULTS, effective_settings
+    assert DEFAULTS["time_display"] == "elapsed"
+    assert effective_settings({})["time_display"] == "elapsed"
+    assert effective_settings({"time_display": "remaining"})["time_display"] == "remaining"
+    assert effective_settings({"time_display": "x"})["time_display"] == "elapsed"
+
+
+@qt
+def test_click_on_the_time_switches_and_is_remembered(win, monkeypatch, qapp):  # noqa: F811
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    from almp import settings
+    _video(win, monkeypatch)
+    win.player.time_pos, win.player.duration = 65, 240
+    win._poll_player_metrics()
+    assert win.time_label.text() == "01:05 / 04:00"
+    QTest.mouseClick(win.time_label, Qt.MouseButton.LeftButton)
+    assert win.time_label.text() == "-02:55 / 04:00"
+    assert settings.load_settings()["time_display"] == "remaining"
+    win.player.time_pos = 70
+    win._poll_player_metrics()
+    assert win.time_label.text() == "-02:50 / 04:00"
+    QTest.mouseClick(win.time_label, Qt.MouseButton.LeftButton)
+    assert win.time_label.text() == "01:10 / 04:00" and settings.load_settings()["time_display"] == "elapsed"

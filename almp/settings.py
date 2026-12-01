@@ -85,6 +85,7 @@ DEFAULTS = {
     "restore_playlist": False,     # v8.5.0: opt-in: reload the last playlist after the window is up
     "follow_system_contrast": True,  # v8.5.0: Windows Contrast theme on -> ALMP's high contrast too
     "deband": False,               # v8.6.0: mpv deband (stripes in dark scenes); off by itself when frames drop
+    "time_display": "elapsed",     # v8.6.0: click the time: elapsed / remaining (remembered)
 }
 
 
@@ -250,6 +251,8 @@ def effective_settings(raw):
     out["restore_playlist"] = _as_bool(raw.get("restore_playlist", False), False)
     out["follow_system_contrast"] = _as_bool(raw.get("follow_system_contrast", True), True)
     out["deband"] = _as_bool(raw.get("deband", False), False)
+    td = raw.get("time_display", "elapsed")
+    out["time_display"] = td if td in ("elapsed", "remaining") else "elapsed"
     return out
 
 

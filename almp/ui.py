@@ -106,6 +106,7 @@ from .logic import (
     speed_for_new_track,
     sync_step,
     sync_text,
+    time_text,
     tv_scale,
     update_resume_table,
 )
@@ -1438,6 +1439,10 @@ class MediaWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         et = event.type()
+        if (obj is getattr(self, "time_label", None) and et == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton):
+            self.toggle_time_display()
+            return True
         playlist = getattr(self, "playlist", None)
         search = getattr(self, "search_edit", None)
         if obj is getattr(self, "video", None) and et == QEvent.Type.Resize:
@@ -1953,6 +1958,10 @@ class MediaWindow(QMainWindow):
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("timeLabel")
         self.time_label.setAccessibleName("Time")
+        # 8.6.0: click to switch between elapsed and remaining time (remembered)
+        self.time_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.time_label.setToolTip("Click to switch between elapsed and remaining time")
+        self.time_label.installEventFilter(self)
         status_row = QHBoxLayout()
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.addWidget(self.status_label, stretch=1)
@@ -3304,6 +3313,21 @@ class MediaWindow(QMainWindow):
                                      f"Could not delete {len(failed)} of the files. They were not changed:\n\n{shown}")
 
     # ------------------------------------------------------------------ progress
+    def toggle_time_display(self):
+        """Click on the time: elapsed <-> remaining. Remembered in settings (8.6.0)."""
+        mode = "remaining" if self.settings["time_display"] == "elapsed" else "elapsed"
+        self.settings["time_display"] = mode
+        update_settings(time_display=mode)
+        self._last_tick_key = None
+        if self.player and not getattr(self.player, "idle_active", True):
+            pos = getattr(self.player, "time_pos", 0) or 0
+            dur = getattr(self.player, "duration", 0) or 0
+            if dur > 0:
+                self.time_label.setText(time_text(pos, dur, mode))
+        self._status("The time shows what is left of the track." if mode == "remaining"
+                     else "The time shows how far the track has played.")
+        return mode
+
     def _poll_player_metrics(self):
         if not self.player or self._closing:
             return
@@ -3317,7 +3341,7 @@ class MediaWindow(QMainWindow):
                 self._last_tick_key = key
                 self.progress_slider.setMaximum(int(duration))
                 self.progress_slider.setValue(int(current_time))
-                self.time_label.setText(f"{fmt_time(current_time)} / {fmt_time(duration)}")
+                self.time_label.setText(time_text(current_time, duration, self.settings["time_display"]))
                 if current_time > 0:
                     self._error_streak = 0
             self._confirm_audio_fallback(current_time)
