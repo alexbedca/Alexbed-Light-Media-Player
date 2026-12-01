@@ -92,21 +92,28 @@ settings and log files. Then delete the ALMP folder.
   are added to the playlist in the same window, and the first one
   starts playing. The playlist is not wiped.
 - Drag and drop files or folders to add them to the playlist.
-- Starts clean: ALMP does not remember the last playlist.
+- Starts clean: by default ALMP does not remember the last playlist.
+  Optional (Settings > Playback, off by default): "Open the last
+  playlist when ALMP starts". The list then loads a moment after the
+  window is open and nothing starts playing by itself; turning it
+  off deletes the saved list.
 - Save Playlist as M3U (Ctrl+S) and open a playlist file: "+ Add
   Media" menu. With a search or filter on, only the shown items are
   saved.
 - Sleep timer (clock button): 5 minutes to 2 hours, or "At the end of
   this track". The sound fades out during the last minute. "+15
   minutes" while it runs. When time is up: Pause, or Close ALMP.
-- Settings (gear button, Ctrl+,): high contrast, interface size,
+- Settings (gear button, Ctrl+,): high contrast (also follows a
+  Windows Contrast theme), interface size, TV size in fullscreen,
   video size, remove played, keep the playback speed, even out loud
   and quiet parts, volume up to 150%, show subtitles (off until you
   turn it on), subtitle size and dark box, video upscaling (Standard
   / Sharp / High quality), picture sharpening for videos of 720p
   or less (Automatic: the included FSRCNNX shader; or your own
   .glsl files in a "shaders" folder next to ALMP.exe; or Off),
-  ReplayGain (off by default; Automatic / Track / Album), gapless,
+  ReplayGain (off by default; Automatic / Track / Album), sound
+  presets (More bass, Clearer voices, Night; off by default and
+  never with exclusive audio), open the last playlist, gapless,
   exclusive audio, the
   log, media keys in the background, Run at Startup, default player.
 - High Contrast Theme (black, white and yellow): the half-filled
@@ -134,6 +141,13 @@ settings and log files. Then delete the ALMP folder.
   are off unless you switch them on.
 - Hardware video decoding when your graphics card supports it.
 - Click anywhere on the progress bar to jump there.
+- TV size: in fullscreen the controls and the playlist grow with the
+  screen (about twice as big on a 1080p TV). Settings > "TV size in
+  fullscreen": Automatic, Always big, or Never.
+- Chapters: films and audiobooks with chapters show small marks on
+  the progress bar; Ctrl+Right / Ctrl+Left jump between them.
+- A-B repeat (key B): press at the start of a part and again at its
+  end; that part repeats. A third press stops it.
 - Help (F1) and About (version, licence, open the log folder, the
   address of the Releases page with a "Copy link" button).
 
@@ -146,6 +160,10 @@ Esc ............... Leave fullscreen
 Left / Right ...... Seek 5 seconds back / forward
 Up / Down ......... Volume up / down (in the playlist: move up/down)
 Page Up / Down .... Previous / Next track
+Ctrl+Left/Right .. Previous / Next chapter
+B ................. A-B repeat: start, end, off
+Backspace ........ In fullscreen: close the playlist, then leave
+                   fullscreen (also a remote's Back button)
 M ................. Mute
 A ................. Video size: Fit, Fill (crop), Stretch
 S ................. Save a picture of the video (to Pictures)
@@ -180,7 +198,8 @@ Double-click video  Fullscreen on / off
   it if you click "Yes". "Remove" only takes the file off the
   playlist; the file is kept.
 - Interface size: changes after ALMP restarts ("Apply now" in
-  Settings restarts it; the playlist is not kept).
+  Settings restarts it; the playlist is not kept unless "Open the
+  last playlist" is on).
 - ALMP keeps all its files in a "Data" folder next to ALMP.exe, so
   deleting the ALMP folder removes everything. Only if that folder
   cannot be written to (for example in Program Files) does ALMP use
@@ -188,7 +207,8 @@ Double-click video  Fullscreen on / off
   versions before 8.2.4 are moved into "Data" on the first start.
 - Remembered between runs (in Data\settings.json): volume, shuffle,
   remove played and the choices in Settings. Not remembered: the
-  playlist, the loop mode and the playback speed.
+  loop mode and the playback speed; the playlist only when you turn
+  on "Open the last playlist" (Data\last-playlist.m3u8).
 - ALMP does not connect to the internet and has no update check.
 - The log (Data\almp.log, at most 256 KB) is deleted when ALMP closes
   normally, unless something went wrong during that run; then it is
@@ -196,6 +216,10 @@ Double-click video  Fullscreen on / off
   log folder). Settings > Privacy and files can keep the last run or
   switch the log off. It is never sent anywhere and can contain file
   names.
+- Clean-up: a few seconds after start ALMP deletes its own old files
+  in Data: prepared sharpening shaders not used for 60 days (the
+  folder never grows past 16 MB) and a log kept after an error once
+  it is 14 days old.
 
 --------------------------------------------------------------------
 7. LICENSE

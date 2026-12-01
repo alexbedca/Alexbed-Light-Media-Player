@@ -3,18 +3,35 @@
 ALMP is free software for people who just want to press play. This roadmap shows where the project is heading.
 Plans can change - open an issue or a discussion if something matters to you.
 
-## v8.5.0 (in testing) - TV, chapters, sound
+## Next: v8.6 - picture controls and a faster start in light mode
+- [ ] Windows light mode: ALMP opens in about 4-5 s instead of about 1 s (dark mode is fine); find and fix
+- [ ] Brightness / contrast / gamma in the video right-click menu, with Reset; reset for every new file
+- [ ] "Deband" checkbox (removes stripes in dark scenes and anime): off by default, switches itself off when
+      frames drop (like picture sharpening), so older graphics cards stay smooth
+- [ ] Narrator check of the main buttons in the release checklist
+- [ ] README.txt (the guide inside the zip) checked against README.md for every release
+
+## Done (v8.5.0, 2026-12-01) - TV, chapters, sound, Linux audio
 - [x] TV-size fullscreen control bar and playlist drawer (closes the open v8.2.0 item)
 - [x] Chapter marks on the seek bar, Previous/Next chapter (Ctrl+Left/Right); A-B repeat (B)
 - [x] Sound presets (More bass, Clearer voices, Night), never with Exclusive audio
 - [x] Optional "Open the last playlist when ALMP starts" (off by default, loads after the window is open)
 - [x] Remote Back button / Backspace in fullscreen; follow Windows Contrast themes
-- [x] Linux Exclusive audio: no more 0:00 freezes (16-bit stereo on HDMI; another program playing)
-- [ ] Narrator check of the main buttons in the release checklist
+- [x] Linux Exclusive audio: no more 0:00 freezes (16-bit stereo on HDMI; another program playing);
+      5.1 films on the right speakers
+- [x] Automatic clean-up of ALMP's own leftovers (shader cache, old logs)
 
-## Later
+## Maybe later
+- [ ] HDR: one simple choice (Automatic / Brighter / More detail) instead of tone-mapping curves
+- [ ] A short, allow-listed video settings file for power users (picture options only; anything that could
+      reach the internet is refused, so ALMP stays offline)
 - [ ] Code signing (SignPath reapply) and Scoop submission: not now (Alexander, 2026-12-01)
-- [ ] Not planned: seek-bar thumbnail previews (a second decoder running = lag on older PCs)
+
+## Not planned
+- Seek-bar thumbnail previews (a second decoder running = lag on older PCs)
+- NVIDIA RTX Video Super Resolution and Dolby Vision tuning (one vendor / one OS, heavy testing; not a fit
+  for a simple portable player)
+- A free mpv.conf (it could switch on mpv's internet features and break the offline promise)
 
 ## Done (v8.2.1) - fullscreen fix
 - [x] The title bar (minimise, maximise, close) is always back after leaving fullscreen
