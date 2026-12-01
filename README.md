@@ -25,6 +25,8 @@ last playlist when ALMP starts" (off by default); the remote's Back button; ALMP
 theme. Linux: Exclusive audio no longer freezes at 0:00 (HDMI ports that refuse 16-bit stereo, or another
 program already playing). See the [release notes](docs/release-notes/v8.5.0.md).
 
+![ALMP 8.5.0 in fullscreen on a 1080p TV: twice-size controls and playlist](images/screenshot-v8.5.0-tv.png)
+
 **New in 8.3.0: ALMP for Linux.** A portable download for Linux Mint 22, Ubuntu 24.04, Debian 13 and newer:
 unpack and run, nothing to install. See [Download and run (Linux)](#download-and-run-linux) and the
 [release notes](docs/release-notes/v8.3.0.md). Nothing changes on Windows.
@@ -142,8 +144,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.3.0-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.3.0-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.5.0-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.5.0-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 
