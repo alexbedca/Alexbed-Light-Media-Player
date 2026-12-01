@@ -201,3 +201,57 @@ def test_period_and_comma_still_type_in_the_search_box(win, monkeypatch, qapp): 
     assert win.search_edit.text() == "1.5,"
     assert ("frame-step",) not in win.player.commands and ("frame-back-step",) not in win.player.commands
     QTest.keyClick(win.search_edit, Qt.Key.Key_Escape)
+
+
+# ------------------------------------------------------------------ 5. audio and subtitle sync
+
+def test_sync_steps_do_not_drift():
+    from almp.logic import sync_step
+    v = 0.0
+    for _ in range(3):
+        v = sync_step(v, 1)
+    assert v == 0.3
+    for _ in range(5):
+        v = sync_step(v, -1)
+    assert v == -0.2
+    assert sync_step(-0.1, 1) == 0.0 and str(sync_step(-0.1, 1)) == "0.0"
+    assert sync_step(60.0, 1) == 60.0 and sync_step("x", 1) == 0.1
+
+
+def test_sync_text():
+    from almp.logic import sync_text
+    assert sync_text("audio", 0.3) == "Sound sync: +0.3 s (sound later)"
+    assert sync_text("subtitle", -0.2) == "Subtitle sync: -0.2 s (subtitles earlier)"
+    assert sync_text("audio", 0.0) == "Sound sync: 0.0 s (as in the file)"
+
+
+@qt
+def test_sync_reaches_mpv_shows_in_the_status_line_and_resets_per_file(win, monkeypatch):  # noqa: F811
+    _video(win, monkeypatch)
+    win.step_sync("audio", 1)
+    win.step_sync("audio", 1)
+    assert win.player.props["audio-delay"] == 0.2 and "Sound sync: +0.2 s" in win.status_label.text()
+    win.step_sync("subtitle", -1)
+    assert win.player.props["sub-delay"] == -0.1 and "Subtitle sync: -0.1 s" in win.status_label.text()
+    win._reset_sync(kinds=("subtitle",))
+    assert win.player.props["sub-delay"] == 0.0 and win.player.props["audio-delay"] == 0.2
+    from almp.store import make_entry
+    win.model.append_entries([make_entry("/v/a.mkv"), make_entry("/v/b.mkv")])
+    win.play_index(0)
+    assert win.player.props["audio-delay"] == 0.0 and win._sync == {"audio": 0.0, "subtitle": 0.0}
+    assert win.step_sync("video", 1) is None
+
+
+@qt
+def test_sync_menu_in_the_video_menu(win, monkeypatch):  # noqa: F811
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QMenu
+    shown = []
+    monkeypatch.setattr(QMenu, "popup", lambda self, *a: shown.append(self))
+    _video(win, monkeypatch)
+    win.step_sync("audio", -1)
+    win.show_video_menu(QPoint(5, 5))
+    texts = _menu_texts(shown[-1])
+    assert "Audio and subtitle sync" in texts
+    assert "  Sound later (+0.1 s)" in texts and "  Reset sound sync  (now -0.1 s)" in texts
+    assert "  Subtitles earlier (-0.1 s)" in texts and "  Reset subtitle sync" in texts

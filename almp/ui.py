@@ -79,6 +79,7 @@ from .logic import (
     SLEEP_CLOSE,
     SLEEP_PAUSE,
     SPEED_CHOICES,
+    SYNC_PROPERTIES,
     MediaCommandFilter,
     ab_loop_next,
     add_to_queue,
@@ -101,6 +102,8 @@ from .logic import (
     sleep_fade_factor,
     sleep_minutes_left,
     speed_for_new_track,
+    sync_step,
+    sync_text,
     tv_scale,
     update_resume_table,
 )
@@ -313,6 +316,7 @@ class MediaWindow(QMainWindow):
         self._fs_scale, self._base_icon_sizes = 1.0, None      # 8.5.0: TV-size fullscreen bar
         # 8.6.0: brightness / contrast / gamma of the video that is playing (back to 0 for every new file)
         self._picture = dict.fromkeys(PICTURE_PROPERTIES, 0)
+        self._sync = dict.fromkeys(SYNC_PROPERTIES, 0.0)       # 8.6.0: sound / subtitle delay, per file
 
         self.track_timer = QTimer(self)
         self.track_timer.setInterval(250)
@@ -1582,6 +1586,40 @@ class MediaWindow(QMainWindow):
         self._status(picture_text(self._picture), announce=True)
         return self._picture[prop]
 
+    def _fill_sync_menu(self, menu):
+        """8.6.0: sound and subtitles 0.1 s later / earlier, with Reset. Only for this file."""
+        texts = {"audio": ("Sound later (+0.1 s)", "Sound earlier (-0.1 s)", "Reset sound sync"),
+                 "subtitle": ("Subtitles later (+0.1 s)", "Subtitles earlier (-0.1 s)", "Reset subtitle sync")}
+        for i, kind in enumerate(SYNC_PROPERTIES):
+            if i:
+                menu.addSeparator()
+            later, earlier, reset = texts[kind]
+            value = self._sync[kind]
+            menu.addAction(later, lambda checked=False, k=kind: self.step_sync(k, 1))
+            menu.addAction(earlier, lambda checked=False, k=kind: self.step_sync(k, -1))
+            act = menu.addAction(reset + (f"  (now {value:+.1f} s)" if value else ""),
+                                 lambda checked=False, k=kind: self._reset_sync(kinds=(k,)))
+            act.setEnabled(bool(value))
+
+    def step_sync(self, kind, delta):
+        """One 0.1 s step of the sound or subtitle delay (mpv audio-delay / sub-delay); shown in the status line."""
+        if kind not in self._sync:
+            return None
+        value = sync_step(self._sync[kind], delta)
+        if set_prop(self.player, SYNC_PROPERTIES[kind], value):
+            self._sync[kind] = value
+        self._status(sync_text(kind, self._sync[kind]), announce=True)
+        return self._sync[kind]
+
+    def _reset_sync(self, announce=True, kinds=tuple(SYNC_PROPERTIES)):
+        """Sound / subtitles back as in the file (menu Reset, and every new file)."""
+        for kind in kinds:
+            if self._sync[kind]:
+                set_prop(self.player, SYNC_PROPERTIES[kind], 0.0)
+                self._sync[kind] = 0.0
+            if announce:
+                self._status(sync_text(kind, 0.0), announce=True)
+
     def frame_step(self, direction):
         """8.6.0: `.` one frame on, `,` one frame back (mpv frame-step / frame-back-step). Both pause first:
         mpv stays paused after a step. Going back is slower (mpv decodes again from the last key frame)."""
@@ -1623,6 +1661,7 @@ class MediaWindow(QMainWindow):
                 frames = menu.addMenu("Frame by frame")
                 frames.addAction("Next frame (.)", lambda: self.frame_step(1))
                 frames.addAction("Previous frame (,)", lambda: self.frame_step(-1))
+                self._fill_sync_menu(menu.addMenu("Audio and subtitle sync"))
             menu.addAction("Take snapshot (S)", self.take_snapshot)
             self._fill_video_size_menu(menu.addMenu("Video size"))
         menu.addAction("Leave fullscreen (Esc)" if self._is_fullscreen else "Fullscreen (F)", self._toggle_fullscreen)
@@ -3804,6 +3843,7 @@ class MediaWindow(QMainWindow):
         self._last_tick_key = None
         self._clear_ab_loop()                     # a new file starts without A-B repeat
         self._reset_picture(announce=False)       # and with the picture as it is
+        self._reset_sync(announce=False)          # and sound and subtitles in sync as in the file
         self._deband_blocked = False              # Deband: each file gets a new chance
         self._deband_for = self._deband_watch = None
         self._output_watch.reset()                # and the output watch measures afresh
