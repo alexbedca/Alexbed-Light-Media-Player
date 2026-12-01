@@ -376,6 +376,39 @@ def too_many_dropped_frames(dropped, seconds, fps):
     return seconds > 0 and dropped > max(10, 0.05 * fps * seconds)
 
 
+DROP_WATCH_WARMUP_S = 1.5    # mpv prepares a shader in the first moments: a one-off burst of drops
+DROP_WATCH_SECONDS = 6.0     # then this many seconds of playback are measured
+
+
+def drop_watch_step(watch, pos, drops, fps):
+    """One look at the dropped-frame count while a picture extra (sharpening, deband) is on.
+
+    `watch` is (position, dropped frames, armed) from the previous look. Returns (watch, result):
+    result is None while still measuring, else (dropped, seconds, too_many) and the watch is None.
+    The count starts after DROP_WATCH_WARMUP_S of playback; a seek (backwards, or more than 30 s
+    forwards) starts the count again. Picture sharpening (8.2.7) and Deband (8.6.0) use this same rule."""
+    pos0, drops0, armed = watch
+    if pos < pos0 or pos - pos0 > 30:
+        return (float(pos), int(drops), armed), None
+    if not armed:
+        if pos - pos0 >= DROP_WATCH_WARMUP_S:
+            return (float(pos), int(drops), True), None
+        return watch, None
+    if pos - pos0 < DROP_WATCH_SECONDS:
+        return watch, None
+    dropped = int(drops) - drops0
+    return None, (dropped, pos - pos0, too_many_dropped_frames(dropped, pos - pos0, fps))
+
+
+def deband_value(setting_on, upscaling, blocked):
+    """mpv's deband for the video that is playing (8.6.0). "High quality" upscaling has always included
+    deband (measured: no drops on a GTX 960), so it stays on there; otherwise the Deband setting decides,
+    unless ALMP turned it off for this file because frames were dropped."""
+    if upscaling == "high":
+        return True
+    return bool(setting_on) and not blocked
+
+
 def replaygain_mode(setting, path, neighbours, shuffle, exclusive):
     """mpv's replaygain value ("no" / "track" / "album") for `path`.
     auto: the album volume when tracks of one folder play in list order (a neighbour in the list is

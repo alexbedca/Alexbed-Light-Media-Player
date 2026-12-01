@@ -73,3 +73,82 @@ def test_picture_menu_is_in_the_video_menu_for_videos_only(win, monkeypatch):  #
     _video(win, monkeypatch, "/m/song.flac")
     win.show_video_menu(QPoint(5, 5))
     assert "Picture" not in _menu_texts(shown[-1])
+
+
+# ------------------------------------------------------------------ 3. deband
+
+def test_deband_is_off_by_default_and_saved_as_a_bool():
+    from almp.settings import DEFAULTS, effective_settings
+    assert DEFAULTS["deband"] is False
+    assert effective_settings({})["deband"] is False
+    assert effective_settings({"deband": True})["deband"] is True
+    assert effective_settings({"deband": "nonsense"})["deband"] is False
+
+
+def test_deband_value():
+    from almp.player import deband_value
+    assert deband_value(False, "standard", False) is False
+    assert deband_value(True, "sharp", False) is True
+    assert deband_value(True, "standard", True) is False          # turned off for this file
+    assert deband_value(False, "high", False) is True             # part of High quality since 8.2.4
+
+
+def test_drop_watch_uses_the_sharpening_rule():
+    from almp.player import drop_watch_step
+    w, r = drop_watch_step((0.0, 0, False), 1.0, 40, 30)          # warm-up: the burst is ignored
+    assert r is None and w == (0.0, 0, False)
+    w, r = drop_watch_step(w, 1.6, 56, 30)
+    assert r is None and w == (1.6, 56, True)
+    w, r = drop_watch_step(w, 5.0, 60, 30)
+    assert r is None and w == (1.6, 56, True)
+    w, r = drop_watch_step(w, 7.7, 56 + 20, 30)                    # 20 dropped in 6.1 s at 30 fps: > 9.15
+    assert w is None and r[0] == 20 and r[2] is True
+    w, r = drop_watch_step((1.6, 56, True), 7.7, 56 + 5, 30)
+    assert w is None and r[2] is False
+    w, r = drop_watch_step((10.0, 5, True), 3.0, 9, 30)            # seek back: count again
+    assert r is None and w == (3.0, 9, True)
+
+
+@qt
+def test_deband_setting_reaches_mpv_and_is_saved(win, monkeypatch):  # noqa: F811
+    from almp import settings
+    _video(win, monkeypatch)
+    win.player.frame_drop_count = 0
+    win.player.container_fps = 30
+    assert win.set_deband(True) is True
+    assert win.player.props["deband"] is True and settings.load_settings()["deband"] is True
+    assert win._deband_watch == (12.0, 0, False)
+    assert win.set_deband(False) is False and win.player.props["deband"] is False
+    assert win._deband_watch is None and settings.load_settings()["deband"] is False
+
+
+@qt
+def test_deband_turns_itself_off_for_the_file_when_frames_drop(win, monkeypatch):  # noqa: F811
+    _video(win, monkeypatch)
+    win.player.frame_drop_count = 0
+    win.player.container_fps = 30
+    win.set_deband(True)
+    for pos, drops in ((14.0, 3), (20.5, 40)):
+        win.player.time_pos, win.player.frame_drop_count = pos, drops
+        win._check_deband_speed()
+    assert win._deband_blocked and win.player.props["deband"] is False
+    assert "Deband turned off for this video" in win.status_label.text()
+    from almp.store import make_entry
+    win.model.append_entries([make_entry("/v/a.mkv"), make_entry("/v/b.mkv")])
+    win.play_index(1)                                    # the next file tries again
+    assert not win._deband_blocked and win._deband_for is None
+    win._update_deband()
+    assert win.player.props["deband"] is True
+
+
+@qt
+def test_deband_with_high_quality_upscaling_is_not_watched(win, monkeypatch):  # noqa: F811
+    _video(win, monkeypatch)
+    win.player.frame_drop_count = 0
+    win.set_upscaling("high")
+    win.set_deband(False)
+    assert win.player.props["deband"] is True and win._deband_watch is None
+    assert "High quality" in win.status_label.text()
+    win.set_upscaling("standard")
+    win._update_deband()
+    assert win.player.props["deband"] is False

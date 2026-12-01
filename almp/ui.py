@@ -136,6 +136,8 @@ from .player import (
     audio_fallback_step,
     audio_format_text,
     audio_output_failed,
+    deband_value,
+    drop_watch_step,
     enhance_shaders,
     exclusive_audio_options,
     exclusive_devices,
@@ -150,7 +152,6 @@ from .player import (
     set_prop,
     start_mpv,
     subtitle_background_options,
-    too_many_dropped_frames,
     upscaling_properties,
     video_size_properties,
 )
@@ -265,6 +266,9 @@ class MediaWindow(QMainWindow):
         self._enhance_paused = False     # E key: off for now (this run only)
         self._enhance_blocked = False    # turned off because too many frames were dropped (this run)
         self._enhance_watch = None       # (position, dropped frames) when the sharpening started
+        self._deband_for = None          # 8.6.0: the video the Deband setting was applied to
+        self._deband_blocked = False     # turned off for this file because frames were dropped
+        self._deband_watch = None        # same rule as the sharpening watch
         self._fs_drawer_wanted = False
         self._panel_wanted = True        # playlist panel in the normal window (P / playlist button)
         self._panel_auto_hidden = False  # hidden because ALMP was opened with one file: comes back at 2+
@@ -1095,6 +1099,56 @@ class MediaWindow(QMainWindow):
     def _apply_upscaling(self, level):
         for k, v in upscaling_properties(level, self._scaler_defaults).items():
             set_prop(self.player, k, v)
+        self._deband_for = None                  # the Deband setting is applied again on the next tick
+
+    def set_deband(self, on):
+        """Settings > Playback > Deband (8.6.0): smooths stripes in dark scenes and gradients. Off by default."""
+        self.settings["deband"] = bool(on)
+        update_settings(deband=bool(on))
+        self._deband_blocked = False
+        self._deband_for = None
+        used = self._update_deband()
+        if self.settings["upscaling"] == "high":
+            self._status('Deband is always on with "High quality" upscaling.')
+        else:
+            self._status("Deband is on (turns itself off for a video when frames drop)." if on
+                         else "Deband is off.")
+        return used
+
+    def _update_deband(self):
+        """Set mpv's deband for the video that is playing, once per file, and start the dropped-frame watch
+        when the Deband setting (not "High quality" upscaling) switched it on."""
+        path = self.current_path
+        if not self.player:
+            return None
+        value = deband_value(self.settings["deband"], self.settings["upscaling"], self._deband_blocked)
+        set_prop(self.player, "deband", value)
+        self._deband_for = path
+        self._deband_watch = None
+        if value and self.settings["upscaling"] != "high" and path and not is_audio_path(path):
+            try:
+                self._deband_watch = (float(self.player.time_pos or 0), int(self.player.frame_drop_count or 0),
+                                      False)
+            except Exception:          # noqa: BLE001
+                self._deband_watch = None
+        return value
+
+    def _check_deband_speed(self):
+        """Deband on and the graphics card drops frames: off for the rest of this file (the next file tries again)."""
+        try:
+            pos, drops, fps = self.player.time_pos, self.player.frame_drop_count, self.player.container_fps
+        except Exception:          # noqa: BLE001
+            return
+        if pos is None or drops is None:
+            return
+        self._deband_watch, result = drop_watch_step(self._deband_watch, pos, drops, fps)
+        if result and result[2]:
+            dropped, secs = result[0], result[1]
+            self._deband_blocked = True
+            set_prop(self.player, "deband", False)
+            log.warning("Deband turned off for this video: %d frames dropped in %.0f s", dropped, secs)
+            self._status(f"Deband turned off for this video: the graphics card could not keep up ({dropped} "
+                         "frames dropped).", announce=True)
 
     def user_shader_folder(self):
         """The "shaders" folder next to ALMP.exe (next to main.py when run from source)."""
@@ -1189,7 +1243,6 @@ class MediaWindow(QMainWindow):
         of playback, turn the sharpening off for the rest of this run. The count starts only after the
         first 1.5 s of playback: mpv prepares the shader then (about 3 s the first time, a one-off
         burst of dropped frames that is not a sign of a slow graphics card)."""
-        pos0, drops0, armed = self._enhance_watch
         try:
             pos = self.player.time_pos
             drops = self.player.frame_drop_count
@@ -1198,21 +1251,14 @@ class MediaWindow(QMainWindow):
             return
         if pos is None or drops is None:
             return
-        if pos < pos0 or pos - pos0 > 30:         # a seek: start counting again
-            self._enhance_watch = (float(pos), int(drops), armed)
+        self._enhance_watch, result = drop_watch_step(self._enhance_watch, pos, drops, fps)
+        if result is None:
             return
-        if not armed:
-            if pos - pos0 >= 1.5:
-                self._enhance_watch = (float(pos), int(drops), True)
-            return
-        if pos - pos0 < 6:
-            return
-        self._enhance_watch = None
-        dropped = int(drops) - drops0
-        if too_many_dropped_frames(dropped, pos - pos0, fps):
+        dropped, secs, too_many = result
+        if too_many:
             self._enhance_blocked = True
             self._set_shaders([])
-            log.warning("Picture sharpening turned off: %d frames dropped in %.0f s", dropped, pos - pos0)
+            log.warning("Picture sharpening turned off: %d frames dropped in %.0f s", dropped, secs)
             self._status(f"Picture sharpening turned off: the graphics card could not keep up ({dropped} "
                          "frames dropped). Press E to try again.", announce=True)
 
@@ -3211,6 +3257,10 @@ class MediaWindow(QMainWindow):
                 self._update_enhance()
             elif self._enhance_watch is not None:
                 self._check_enhance_speed()
+            if self._deband_for != self.current_path:
+                self._update_deband()
+            elif self._deband_watch is not None:
+                self._check_deband_speed()
         except Exception:          # noqa: BLE001 - mpv between files
             log.debug("poll failed", exc_info=True)
 
@@ -3732,6 +3782,8 @@ class MediaWindow(QMainWindow):
         self._last_tick_key = None
         self._clear_ab_loop()                     # a new file starts without A-B repeat
         self._reset_picture(announce=False)       # and with the picture as it is
+        self._deband_blocked = False              # Deband: each file gets a new chance
+        self._deband_for = self._deband_watch = None
         self._output_watch.reset()                # and the output watch measures afresh
         self._start_stuck_since = None
         self._chapters_for, self._chapter_times = None, []

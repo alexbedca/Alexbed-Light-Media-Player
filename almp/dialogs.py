@@ -531,6 +531,13 @@ class SettingsDialog(QDialog):
         lay.addLayout(row)
         lay.addWidget(_note(SHADERS_NOTE))
         self._update_shader_note()
+        self.deband = QCheckBox("Deband (smooth stripes in dark scenes and cartoons)")
+        self.deband.setChecked(bool(s.get("deband", False)))
+        self.deband.setToolTip("Smooths the visible bands in skies, shadows and anime.\n"
+                               "Turns itself off for a video when the graphics card drops frames.\n"
+                               "Always on with \"High quality\" upscaling.")
+        self.deband.toggled.connect(win.set_deband)
+        lay.addWidget(self.deband)
         lay.addWidget(_line())
 
         # --- Music (lossless) ---
