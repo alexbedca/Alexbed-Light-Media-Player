@@ -121,3 +121,49 @@ def test_sound_preset_in_the_window(win, monkeypatch):  # noqa: F811
     win.settings["audio_exclusive"] = True
     win.set_sound_preset("night")
     assert win.player.commands[-1] == ("af", "set", "") and "Exclusive audio" in win.status_label.text()
+
+
+# ------------------------------------------------------------------ restore last playlist (opt-in)
+
+def test_last_playlist_save_and_forget(tmp_path):
+    from almp.media import read_playlist_file
+    from almp.settings import forget_last_playlist, last_playlist_path, save_last_playlist
+    a, b = tmp_path / "a.mp3", tmp_path / "b é.flac"
+    a.write_bytes(b"x")
+    b.write_bytes(b"x")
+    assert save_last_playlist([str(a), str(b)], tmp_path)
+    assert read_playlist_file(str(last_playlist_path(tmp_path))) == [str(a), str(b)]   # same reader as .m3u
+    assert forget_last_playlist(tmp_path) and not last_playlist_path(tmp_path).exists()
+    assert forget_last_playlist(tmp_path) is False
+
+
+@qt
+def test_restore_is_opt_in_and_never_plays(win, monkeypatch, tmp_path):  # noqa: F811
+    from almp import settings, ui
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    f = tmp_path / "song.mp3"
+    f.write_bytes(b"x")
+    settings.save_last_playlist([str(f)], tmp_path)
+    scans = []
+    monkeypatch.setattr(win, "scan_targets", lambda t, external=False: scans.append((t, external)))
+    win.settings["restore_playlist"] = False
+    assert win.restore_last_playlist() is False and scans == []               # off: start clean
+    win.settings["restore_playlist"] = True
+    assert win.restore_last_playlist() is True
+    assert scans == [([str(tmp_path / "last-playlist.m3u8")], False)]       # added, not played
+    monkeypatch.setattr(ui, "update_settings", lambda **k: True)
+    win.set_restore_playlist(False)                                         # off again: the file is deleted
+    assert not (tmp_path / "last-playlist.m3u8").exists()
+
+
+@qt
+def test_close_saves_the_list_only_when_on(win, monkeypatch, tmp_path):  # noqa: F811
+    from almp import settings
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(win, "store", type("S", (), {"paths": ["/m/a.mp3"], "__len__": lambda s: 1})())
+    win.settings["restore_playlist"] = False
+    win._save_last_playlist()
+    assert not (tmp_path / "last-playlist.m3u8").exists()
+    win.settings["restore_playlist"] = True
+    win._save_last_playlist()
+    assert (tmp_path / "last-playlist.m3u8").read_text(encoding="utf-8") == "#EXTM3U\n/m/a.mp3\n"

@@ -85,6 +85,41 @@ DEFAULTS = {
 }
 
 
+LAST_PLAYLIST_NAME = "last-playlist.m3u8"     # 8.5.0: only written when "Restore last playlist" is on
+
+
+def last_playlist_path(folder=None):
+    return (Path(folder) if folder is not None else SETTINGS_DIR) / LAST_PLAYLIST_NAME
+
+
+def save_last_playlist(paths, folder=None):
+    """Write the playlist for the next start (through a temporary file). Returns True when written."""
+    target = last_playlist_path(folder)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write("#EXTM3U\n")
+            f.writelines(p + "\n" for p in paths)
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        log.warning("Could not save the last playlist", exc_info=True)
+        return False
+
+
+def forget_last_playlist(folder=None):
+    """Delete the saved playlist (when the option is turned off). Returns True when a file was removed."""
+    try:
+        last_playlist_path(folder).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        log.warning("Could not remove the saved playlist", exc_info=True)
+        return False
+
+
 def remove_legacy_history_files(folder=None):
     """Delete only the exact old history files listed above (never anything else). Returns what was removed."""
     folder = Path(folder) if folder is not None else SETTINGS_DIR

@@ -466,7 +466,7 @@ class SettingsDialog(QDialog):
         self.resume = QCheckBox("Continue long files (20 minutes or more) where I stopped")
         self.resume.setChecked(bool(s["resume_long_files"]))
         self.resume.setToolTip("Off by default. Only for films, audiobooks and talks of 20 minutes or more.\n"
-                               "ALMP still never remembers your playlist.")
+                               "It does not keep your playlist (that is the option below).")
         self.resume.toggled.connect(win.set_resume_long_files)
         lay.addWidget(self.resume)
         row = QHBoxLayout()
@@ -475,6 +475,14 @@ class SettingsDialog(QDialog):
         self.forget.clicked.connect(win.forget_resume_positions)
         row.addWidget(self.forget)
         lay.addLayout(row)
+        self.restore_playlist = QCheckBox("Open the last playlist when ALMP starts")
+        self.restore_playlist.setChecked(bool(s.get("restore_playlist", False)))
+        self.restore_playlist.setToolTip("Off by default. The list loads a moment after the window is open, so\n"
+                                         "ALMP starts just as fast. Nothing starts playing by itself.")
+        self.restore_playlist.toggled.connect(win.set_restore_playlist)
+        lay.addWidget(self.restore_playlist)
+        lay.addWidget(_note("Off: ALMP starts with an empty list (fastest). On: the list is saved in ALMP's Data "
+                            "folder when you close ALMP; turning it off deletes it."))
 
         row = QHBoxLayout()
         lbl = QLabel("Video upscaling:")

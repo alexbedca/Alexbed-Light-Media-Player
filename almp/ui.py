@@ -154,9 +154,12 @@ from .scanner import FolderScanner
 from .settings import (
     SCALE_CHOICES,
     effective_settings,
+    forget_last_playlist,
     forget_positions,
+    last_playlist_path,
     load_positions,
     load_settings,
+    save_last_playlist,
     save_positions,
     save_settings,
     settings_to_save,
@@ -3976,10 +3979,40 @@ class MediaWindow(QMainWindow):
     def any_scan_running(self):
         return any(s is not None and s.isRunning() for s in [self.scanner, *self._old_scanners])
 
+    # ------------------------------------------------------------------ 8.5.0: restore last playlist (opt-in)
+    def set_restore_playlist(self, on):
+        """Settings > Restore the last playlist. Off by default; turning it off deletes the saved list."""
+        self.settings["restore_playlist"] = bool(on)
+        update_settings(restore_playlist=bool(on))
+        if on:
+            self._status("ALMP will open the last playlist when it starts (after the window is ready).")
+        else:
+            forget_last_playlist()
+            self._status("ALMP starts with an empty playlist again; the saved playlist was deleted.")
+
+    def restore_last_playlist(self):
+        """Called a moment after the window is shown (and only when no file was opened with ALMP):
+        load the saved list in the background, without starting to play."""
+        if (self._closing or not self.settings.get("restore_playlist") or self.store or self._scan_active
+                or self._pending):
+            return False
+        path = last_playlist_path()
+        if not path.is_file():
+            return False
+        log.info("Restoring the last playlist")
+        self.scan_targets([str(path)], external=False)
+        self._status("Opening your last playlist...")
+        return True
+
+    def _save_last_playlist(self):
+        if self.settings.get("restore_playlist") and self.store:
+            save_last_playlist(self.store.paths)
+
     def closeEvent(self, event):
         try:
             self._remember_position()
             self._save_settings()
+            self._save_last_playlist()
         except Exception:          # noqa: BLE001
             log.exception("Could not save settings")
         self._closing = True

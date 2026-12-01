@@ -282,6 +282,10 @@ def main(argv=None):
         if len(cli_paths) == 1 and os.path.isfile(cli_paths[0]):
             window.set_playlist_panel(False, auto=True)     # one file double-clicked: all room for the video
         window.open_external(cli_paths, wait_ms=0)
+    elif settings.get("restore_playlist"):
+        # 8.5.0 opt-in: the saved list loads a moment after the window is up, so start-up stays as fast.
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(800, window.restore_last_playlist)
     window.attach_ipc_server(ipc)
     rc = app.exec()
     log_mode = window.settings.get("log_mode", log_mode)

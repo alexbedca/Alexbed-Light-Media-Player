@@ -78,7 +78,9 @@ and it is not a commercial product.
 - **Right-click a track** for *Play*, *Play next*, *Move up / down*, *Remove from list*, *Show in folder*,
   *Copy file path*, *Delete file...* and *Sort*. Right-click the video for play, tracks, subtitles and size.
 - **Play next** queue, and **sorting** by name ("Track 2" before "Track 10", like Explorer), by folder, or reversed.
-- **Starts clean.** ALMP does not remember the last playlist, so it opens fast and stays light.
+- **Starts clean.** By default ALMP does not remember the last playlist, so it opens fast and stays light.
+  (8.5.0: Settings > *Open the last playlist when ALMP starts* is an option, off by default; the list then
+  loads a moment after the window is open.)
 - **Settings in one place** (gear button, `Ctrl+,`): high contrast, interface size, video size, *Remove played*,
   keep the playback speed, *Even out loud and quiet parts* (volume normaliser), volume up to 150%,
   show subtitles (remembered, off until you turn it on), subtitle size and a dark box behind subtitles,
