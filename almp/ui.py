@@ -168,7 +168,7 @@ from .settings import (
 )
 from .smtc import WindowsMediaControls, previous_start_crashed
 from .store import PlaylistStore
-from .theme import ICON_ON_ACCENT, accent, icon_color, make_icon, stylesheet
+from .theme import ICON_ON_ACCENT, accent, icon_color, make_icon, stylesheet, tv_bar_stylesheet
 from .widgets import ClickSeekSlider, CustomConfirmDialog, FullscreenTitlePill, PlaylistView, WelcomeScreen, logo_pixmap
 
 APP_EXE_PATH = pw.resolve_app_exe_path()
@@ -300,6 +300,7 @@ class MediaWindow(QMainWindow):
         # 8.5.0: A-B repeat (seconds) and the chapters of the file that is playing
         self._ab_a = self._ab_b = None
         self._chapters_for, self._chapter_times, self._duration_for_marks = None, [], 0
+        self._fs_scale, self._base_icon_sizes = 1.0, None      # 8.5.0: TV-size fullscreen bar
 
         self.track_timer = QTimer(self)
         self.track_timer.setInterval(250)
@@ -2043,10 +2044,11 @@ class MediaWindow(QMainWindow):
         for b, t in zip(buttons, saved, strict=True):
             b.setText(t)
         tools = self.tools_box.sizeHint().width()
-        right = 3 * 44 + 2 * sp
+        k = self._fs_scale                      # 8.5.0: the fixed side boxes grow with the TV size
+        right = round(3 * 44 * k) + 2 * sp
         self._bar_widths = {
-            "wide": 2 * 175 + wide_transport + 104 + tools + 8 * sp + 40,
-            "compact": 2 * 130 + icon_transport + 40 + tools + 8 * sp + 20,
+            "wide": round((2 * 175 + 104 + 40) * k) + wide_transport + tools + 8 * sp,
+            "compact": round((2 * 130 + 40 + 20) * k) + icon_transport + tools + 8 * sp,
             "_right": right,
         }
 
@@ -2070,13 +2072,15 @@ class MediaWindow(QMainWindow):
     def _apply_bar_mode(self, mode):
         self._bar_mode = mode
         wide = mode == "wide"
-        side = 175 if wide else 130
-        self.volume_box.setFixedWidth(side if mode != "narrow" else 150)
+        k = self._fs_scale                      # 8.5.0: TV size in fullscreen (1.0 otherwise)
+        side = round((175 if wide else 130) * k)
+        self.volume_box.setFixedWidth(side if mode != "narrow" else round(150 * k))
         # In fullscreen the right box holds three buttons (playlist, leave fullscreen, close).
-        right = side if mode != "narrow" else 3 * 44 + 16
-        self.right_box.setFixedWidth(max(right, 3 * 44 + 16) if self._is_fullscreen else right)
+        three = round((3 * 44 + 16) * k)
+        right = side if mode != "narrow" else three
+        self.right_box.setFixedWidth(max(right, three) if self._is_fullscreen else right)
         for b, w in ((self.previous_button, 104), (self.play_button, 140), (self.next_button, 104)):
-            b.setMinimumWidth(w if wide else (64 if b is self.play_button else 48))
+            b.setMinimumWidth(round((w if wide else (64 if b is self.play_button else 48)) * k))
         self.previous_button.setText("Prev" if wide else "")
         self.next_button.setText("Next" if wide else "")
         self._set_play_ui(self._is_playing())
@@ -2340,7 +2344,8 @@ class MediaWindow(QMainWindow):
                         (self.tracks_button, "subtitles"), (self.settings_button, "settings"),
                         (self.playlist_toggle_button, "playlist"), (self.fs_close_button, "close")):
             b.setIcon(make_icon(kind, ic, ICON_PX))
-        self.volume_label.setPixmap(make_icon("volume", ic, ICON_PX).pixmap(ICON_PX, ICON_PX))
+        vpx = round(ICON_PX * self._fs_scale)          # 8.5.0: bigger on the TV-size fullscreen bar
+        self.volume_label.setPixmap(make_icon("volume", ic, ICON_PX).pixmap(vpx, vpx))
         self._update_contrast_button()
         self._update_sleep_button()
         self._update_loop_button()
@@ -3415,6 +3420,31 @@ class MediaWindow(QMainWindow):
             h = 0
         self.welcome_widget.set_tv_scale(tv_scale(self.settings.get("large_buttons", "auto"),
                                                   self._is_fullscreen, h))
+        # 8.5.0: the fullscreen control bar and playlist drawer grow too (at most 2x, so the bar still
+        # fits). Only in fullscreen: the normal window keeps its sizes even with "Always big".
+        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h)) if self._is_fullscreen else 1.0
+        self._apply_fs_scale(f)
+
+    def _apply_fs_scale(self, f):
+        if abs(f - self._fs_scale) < 0.01:
+            return
+        self._fs_scale = f
+        sheet = tv_bar_stylesheet(f)
+        self.control_panel_widget.setStyleSheet(sheet)
+        self.right_panel.setStyleSheet(sheet)
+        if self._base_icon_sizes is None:       # the normal icon (and fixed button) sizes, read once
+            self._base_icon_sizes = {
+                b: (b.iconSize(), b.size() if b.minimumSize() == b.maximumSize() else None)
+                for w in (self.control_panel_widget, self.right_panel) for b in w.findChildren(QPushButton)}
+        for b, (size, fixed) in self._base_icon_sizes.items():
+            b.setIconSize(QSize(round(size.width() * f), round(size.height() * f)))
+            if fixed is not None:
+                b.setFixedSize(round(fixed.width() * f), round(fixed.height() * f))
+        vpx = round(ICON_PX * f)
+        self.volume_label.setPixmap(make_icon("volume", icon_color(self._high_contrast), ICON_PX).pixmap(vpx, vpx))
+        self._bar_widths = None                 # fonts changed: measure the control row again
+        self._bar_mode = None
+        QTimer.singleShot(0, self._update_bar_mode)
 
     def set_large_buttons(self, value):
         if value not in LARGE_BUTTON_MODES:

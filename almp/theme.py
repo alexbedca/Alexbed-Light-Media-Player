@@ -340,9 +340,42 @@ def make_icon(kind, color=ICON, px=20):
         p.drawEllipse(QRectF(10.9 * u, 16 * u, 2.2 * u, 2.2 * u))
     p.end()
 
-    pm = pm.scaled(int(px * dpr), int(px * dpr), Qt.AspectRatioMode.KeepAspectRatio,
-                   Qt.TransformationMode.SmoothTransformation)
-    pm.setDevicePixelRatio(dpr)
-    icon = QIcon(pm)
+    # Normal size and double size (8.5.0: the TV-size fullscreen bar shows icons twice as big; a QIcon
+    # never enlarges a smaller picture, so the big one must be in the icon too).
+    icon = QIcon()
+    for size in (px, px * 2):
+        scaled = pm.scaled(int(size * dpr), int(size * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation)
+        scaled.setDevicePixelRatio(dpr)
+        icon.addPixmap(scaled)
     _ICON_CACHE[key] = icon
     return icon
+
+
+def tv_bar_stylesheet(f):
+    """8.5.0: the fullscreen control bar and playlist drawer at TV size. Only sizes are set here; the
+    colours still come from the normal or high-contrast sheet. f = 1 gives "" (normal sizes).
+    At f = 2 (a 1080p TV) the time text is 26 px instead of 13 px (TV guidance: about 28 px)."""
+    if f <= 1.05:
+        return ""
+
+    def px(n):
+        return f"{round(n * f)}px"
+
+    groove, handle = round(6 * f), round(16 * f)
+    return f"""
+    #timeLabel, #volumeValue, #dimLabel {{ font-size: {px(13)}; }}
+    #statusLabel {{ font-size: {px(14)}; }}
+    QPushButton, QComboBox, QCheckBox, QLineEdit {{ font-size: {px(14)}; }}
+    QLineEdit {{ padding: {px(4)} {px(8)}; }}
+    QSlider:horizontal {{ min-height: {handle + 4}px; }}
+    #transportButton, #playButton {{ font-size: {px(15)}; padding: {px(9)} {px(16)}; }}
+    #playlistView {{ font-size: {px(14)}; }}
+    #playlistTitle {{ font-size: {px(18)}; }}
+    #countPill {{ font-size: {px(14)}; border-radius: {px(13)}; padding: {px(5)} {px(14)}; }}
+    QSlider::groove:horizontal {{ height: {groove}px; border-radius: {groove // 2}px; }}
+    QSlider::sub-page:horizontal {{ border-radius: {groove // 2}px; }}
+    QSlider::handle:horizontal {{ width: {handle}px; height: {handle}px; margin: -{(handle - groove) // 2}px 0;
+                                  border-radius: {handle // 2}px; }}
+    QCheckBox::indicator {{ width: {px(16)}; height: {px(16)}; }}
+    """

@@ -197,3 +197,40 @@ def test_follow_contrast_switch_is_never_saved_as_the_users_choice(win, monkeypa
     assert win._high_contrast is True and saved["high_contrast"] is False and win.settings["high_contrast"] is False
     win.set_follow_system_contrast(False)
     assert win._high_contrast is False and saved["follow_system_contrast"] is False
+
+
+# ------------------------------------------------------------------ TV-size fullscreen bar
+
+def test_tv_bar_stylesheet_sizes():
+    from almp.theme import tv_bar_stylesheet
+    assert tv_bar_stylesheet(1.0) == ""
+    qss = tv_bar_stylesheet(2.0)
+    assert "#timeLabel, #volumeValue, #dimLabel { font-size: 26px; }" in qss        # 13 px -> 26 px
+    assert "width: 32px; height: 32px; margin: -10px 0" in qss                      # slider handle
+
+
+@qt
+def test_fullscreen_bar_grows_and_shrinks_back(win, monkeypatch):  # noqa: F811
+    from PyQt6.QtCore import QSize
+    base_icon = win.play_button.iconSize()
+    base_btn = win.fullscreen_button.size()
+    win._apply_fs_scale(2.0)
+    assert win.play_button.iconSize() == QSize(base_icon.width() * 2, base_icon.height() * 2)
+    assert "26px" in win.control_panel_widget.styleSheet() and "26px" in win.right_panel.styleSheet()
+    assert win.fullscreen_button.width() == base_btn.width() * 2
+    win._apply_fs_scale(1.0)
+    assert win.play_button.iconSize() == base_icon and win.control_panel_widget.styleSheet() == ""
+    assert win.fullscreen_button.size() == base_btn
+
+
+@qt
+def test_tv_size_only_in_fullscreen(win, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.setattr(win, "_apply_fs_scale", lambda f: seen.append(f))
+    win._is_fullscreen = False
+    win.settings["large_buttons"] = "always"
+    win._apply_tv_mode()
+    win._is_fullscreen = True
+    win.settings["large_buttons"] = "never"
+    win._apply_tv_mode()
+    assert seen == [1.0, 1.0]
