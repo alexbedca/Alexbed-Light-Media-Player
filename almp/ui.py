@@ -509,6 +509,8 @@ class MediaWindow(QMainWindow):
         sc(Qt.Key.Key_L, self.cycle_loop_mode)
         sc(Qt.Key.Key_E, self.toggle_enhance)
         sc(Qt.Key.Key_B, self.toggle_ab_loop)
+        sc(Qt.Key.Key_Period, lambda: self.frame_step(1))       # 8.6.0: frame by frame
+        sc(Qt.Key.Key_Comma, lambda: self.frame_step(-1))
         sc(Qt.Key.Key_F1, self.show_help)
         sc(Qt.Key.Key_Escape, lambda: self._toggle_fullscreen() if self._is_fullscreen else None)
         app_ctx = Qt.ShortcutContext.ApplicationShortcut
@@ -1580,6 +1582,23 @@ class MediaWindow(QMainWindow):
         self._status(picture_text(self._picture), announce=True)
         return self._picture[prop]
 
+    def frame_step(self, direction):
+        """8.6.0: `.` one frame on, `,` one frame back (mpv frame-step / frame-back-step). Both pause first:
+        mpv stays paused after a step. Going back is slower (mpv decodes again from the last key frame)."""
+        if not self.player or getattr(self.player, "idle_active", True):
+            return False
+        if not self.current_path or is_audio_path(self.current_path):
+            return False
+        try:
+            self.player.command("frame-step" if direction > 0 else "frame-back-step")
+        except Exception:          # noqa: BLE001 - mpv between files
+            log.debug("frame step refused", exc_info=True)
+            return False
+        self._set_play_ui(False)
+        self._status(("Next frame" if direction > 0 else "Previous frame") + " (paused). Space plays on; "
+                     ". and , step again.")
+        return True
+
     def _reset_picture(self, announce=True):
         """Back to the picture as it is in the file (menu Reset, and every new file)."""
         changed = [p for p, v in self._picture.items() if v]
@@ -1601,6 +1620,9 @@ class MediaWindow(QMainWindow):
             self._fill_tracks_menu(menu)
             if self.current_path and not is_audio_path(self.current_path):
                 self._fill_picture_menu(menu.addMenu("Picture"))
+                frames = menu.addMenu("Frame by frame")
+                frames.addAction("Next frame (.)", lambda: self.frame_step(1))
+                frames.addAction("Previous frame (,)", lambda: self.frame_step(-1))
             menu.addAction("Take snapshot (S)", self.take_snapshot)
             self._fill_video_size_menu(menu.addMenu("Video size"))
         menu.addAction("Leave fullscreen (Esc)" if self._is_fullscreen else "Fullscreen (F)", self._toggle_fullscreen)

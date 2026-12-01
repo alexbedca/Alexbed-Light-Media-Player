@@ -152,3 +152,52 @@ def test_deband_with_high_quality_upscaling_is_not_watched(win, monkeypatch):  #
     win.set_upscaling("standard")
     win._update_deband()
     assert win.player.props["deband"] is False
+
+
+# ------------------------------------------------------------------ 4. frame by frame
+
+@qt
+def test_frame_step_keys_and_menu(win, monkeypatch, qapp):  # noqa: F811
+    _video(win, monkeypatch)
+    assert win.frame_step(1) is True and win.player.commands[-1] == ("frame-step",)
+    assert win.frame_step(-1) is True and win.player.commands[-1] == ("frame-back-step",)
+    assert "Previous frame (paused)" in win.status_label.text()
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    win.player.commands.clear()
+    win.activateWindow()
+    win.setFocus()
+    QTest.keyClick(win, Qt.Key.Key_Period)
+    QTest.keyClick(win, Qt.Key.Key_Comma)
+    qapp.processEvents()
+    assert win.player.commands == [("frame-step",), ("frame-back-step",)]
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QMenu
+    shown = []
+    monkeypatch.setattr(QMenu, "popup", lambda self, *a: shown.append(self))
+    win.show_video_menu(QPoint(5, 5))
+    texts = _menu_texts(shown[-1])
+    assert "  Next frame (.)" in texts and "  Previous frame (,)" in texts
+
+
+@qt
+def test_frame_step_does_nothing_for_music_or_when_idle(win, monkeypatch):  # noqa: F811
+    _video(win, monkeypatch, "/m/song.flac")
+    assert win.frame_step(1) is False
+    win.player.idle_active = True
+    assert win.frame_step(1) is False and not win.player.commands
+
+
+@qt
+def test_period_and_comma_still_type_in_the_search_box(win, monkeypatch, qapp):  # noqa: F811
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    _video(win, monkeypatch)
+    win.activateWindow()
+    win.search_edit.setFocus()
+    qapp.processEvents()
+    QTest.keyClicks(win.search_edit, "1.5,")
+    qapp.processEvents()
+    assert win.search_edit.text() == "1.5,"
+    assert ("frame-step",) not in win.player.commands and ("frame-back-step",) not in win.player.commands
+    QTest.keyClick(win.search_edit, Qt.Key.Key_Escape)
