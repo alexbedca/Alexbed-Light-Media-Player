@@ -105,6 +105,9 @@ The first track starts at once, even while a big folder is still being added.</p
 Press <b>Enter</b> to play the first match.</p>
 <h3>Play a song next</h3>
 <p>Right-click it in the playlist and choose <b>Play next</b>.</p>
+<h3>Change the order of the playlist</h3>
+<p>Drag a track up or down with the mouse (one at a time, while no search or Video / Audio filter is on),
+or right-click it and choose <b>Move up</b> / <b>Move down</b>.</p>
 <h3>Bigger text and buttons</h3>
 <p>Click the <b>gear</b> button, then choose an <b>Interface size</b> and press <b>Apply now</b>.
 <b>High contrast</b> (black, white and yellow) is there too, and on the half-circle button.</p>

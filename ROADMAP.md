@@ -8,6 +8,12 @@ Plans can change - open an issue or a discussion if something matters to you.
 - [ ] Brightness / contrast / gamma in the video right-click menu, with Reset; reset for every new file
 - [ ] "Deband" checkbox (removes stripes in dark scenes and anime): off by default, switches itself off when
       frames drop (like picture sharpening), so older graphics cards stay smooth
+- [ ] Frame by frame while paused: `.` next frame, `,` previous frame (also in the video right-click menu)
+- [ ] Audio and subtitle sync in steps of 0.1 s (video right-click menu) with Reset; reset for every new file
+- [ ] "Load subtitle file..." (.srt, .ass, .vtt) in the video right-click menu (local files only)
+- [ ] Click the time to switch between elapsed and remaining time (remembered)
+- [ ] .cue album sheets (mpv shows the songs as chapters): ONLY if adding a folder with album.flac + album.cue
+      lists the album once (no duplicates); otherwise moves to 8.7
 - [ ] Narrator check of the main buttons in the release checklist
 - [ ] README.txt (the guide inside the zip) checked against README.md for every release
 

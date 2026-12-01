@@ -86,6 +86,8 @@ settings and log files. Then delete the ALMP folder.
   file (by file type only, no disk reads), together with the search.
 - Right-click a track: Play, Play next, Move up / down, Remove from
   list, Show in folder, Copy file path, Delete file, Sort.
+- Drag a track up or down in the playlist to move it (one track at a
+  time, while no search or Video / Audio filter is on).
 - Sort the playlist by name ("Track 2" before "Track 10"), by folder,
   or reverse it.
 - Single window: files you open from Explorer while ALMP is running
