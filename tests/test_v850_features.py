@@ -90,3 +90,34 @@ def test_ctrl_arrows_go_to_chapters(win, monkeypatch):  # noqa: F811
 @pytest.mark.parametrize("pos", [0.0, 199.0])
 def test_marks_never_outside_the_bar(pos):
     assert all(0 < f < 1 for f in chapter_marks([0.0, pos, 200.0, 250.0], 200.0))
+
+
+# ------------------------------------------------------------------ sound presets
+
+def test_sound_preset_chain_and_exclusive():
+    from almp.player import NORMALIZE_FILTER, SOUND_PRESET_FILTERS, audio_filter_chain
+    assert audio_filter_chain(False, "off") == ""
+    assert audio_filter_chain(False, "bass") == SOUND_PRESET_FILTERS["bass"]
+    assert audio_filter_chain(True, "voice") == SOUND_PRESET_FILTERS["voice"] + "," + NORMALIZE_FILTER
+    assert audio_filter_chain(False, "night", exclusive=True) == ""          # bit-perfect stays untouched
+    assert audio_filter_chain(True, "night", exclusive=True) == NORMALIZE_FILTER
+    assert audio_filter_chain(False, "unknown") == ""
+
+
+def test_sound_preset_setting_is_checked():
+    from almp.settings import DEFAULTS, effective_settings
+    assert DEFAULTS["sound_preset"] == "off" and DEFAULTS["restore_playlist"] is False
+    assert effective_settings({"sound_preset": "bass"})["sound_preset"] == "bass"
+    assert effective_settings({"sound_preset": "loud!"})["sound_preset"] == "off"
+
+
+@qt
+def test_sound_preset_in_the_window(win, monkeypatch):  # noqa: F811
+    from almp import ui
+    monkeypatch.setattr(ui, "update_settings", lambda **k: True)
+    win.settings["audio_exclusive"] = False
+    win.set_sound_preset("bass")
+    assert ("af", "set", "lavfi=[bass=g=5:f=110,volume=-3dB]") in win.player.commands
+    win.settings["audio_exclusive"] = True
+    win.set_sound_preset("night")
+    assert win.player.commands[-1] == ("af", "set", "") and "Exclusive audio" in win.status_label.text()

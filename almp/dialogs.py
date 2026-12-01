@@ -33,6 +33,7 @@ from .settings import (
     LOG_MODE_CHOICES,
     REPLAYGAIN_CHOICES,
     SCALE_CHOICES,
+    SOUND_PRESET_CHOICES,
     SUBTITLE_SIZE_CHOICES,
     UPSCALING_CHOICES,
     VIDEO_SIZE_CHOICES,
@@ -439,6 +440,23 @@ class SettingsDialog(QDialog):
         self.normalize.setChecked(bool(s["normalize_volume"]))
         self.normalize.toggled.connect(win.set_normalize_volume)
         lay.addWidget(self.normalize)
+
+        row = QHBoxLayout()
+        lbl = QLabel("Sound preset:")
+        self.sound_preset = QComboBox()
+        sp_values = [v for _l, v in SOUND_PRESET_CHOICES]
+        for label, _v in SOUND_PRESET_CHOICES:
+            self.sound_preset.addItem(label)
+        sp = s.get("sound_preset", "off")
+        self.sound_preset.setCurrentIndex(sp_values.index(sp) if sp in sp_values else 0)
+        self.sound_preset.setAccessibleName("Sound preset")
+        self.sound_preset.currentIndexChanged.connect(lambda i: win.set_sound_preset(sp_values[i]))
+        lbl.setBuddy(self.sound_preset)
+        row.addWidget(lbl)
+        row.addWidget(self.sound_preset, 1)
+        lay.addLayout(row)
+        lay.addWidget(_note("For laptop speakers and headphones. Off while Exclusive audio (bit-perfect) is on, "
+                            "so music through a DAC or receiver stays untouched."))
 
         self.boost = QCheckBox("Allow the volume to go up to 150% (for quiet files)")
         self.boost.setChecked(bool(s["volume_boost"]))

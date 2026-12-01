@@ -419,15 +419,33 @@ def set_prop(player, name, value):
         return False
 
 
-def set_audio_filter(player, normalize):
-    """Switch the volume normaliser on or off while playing."""
+# 8.5.0: simple sound presets for laptop speakers and headphones (FFmpeg filters inside mpv; nothing is
+# downloaded). Each one lowers the level a little where it lifts something, so it does not clip.
+SOUND_PRESET_FILTERS = {
+    "off": "",
+    "bass": "lavfi=[bass=g=5:f=110,volume=-3dB]",
+    "voice": "lavfi=[highpass=f=100,equalizer=f=3000:t=q:w=1.2:g=4,volume=-2dB]",
+    "night": "lavfi=[acompressor=threshold=0.125:ratio=4:attack=20:release=300:makeup=2]",
+}
+
+
+def audio_filter_chain(normalize, preset="off", exclusive=False):
+    """mpv's audio filter list: the sound preset (never with Exclusive audio, which is bit-perfect), then
+    the volume normaliser when it is on. "" = no filter."""
+    parts = []
+    if not exclusive and SOUND_PRESET_FILTERS.get(preset):
+        parts.append(SOUND_PRESET_FILTERS[preset])
+    if normalize:
+        parts.append(NORMALIZE_FILTER)
+    return ",".join(parts)
+
+
+def set_audio_filter(player, normalize, preset="off", exclusive=False):
+    """Set the volume normaliser and the sound preset while playing."""
     if player is None:
         return False
     try:
-        if normalize:
-            player.command("af", "set", NORMALIZE_FILTER)
-        else:
-            player.command("af", "set", "")
+        player.command("af", "set", audio_filter_chain(normalize, preset, exclusive))
         return True
     except Exception:          # noqa: BLE001
         log.warning("Could not change the audio filter", exc_info=True)

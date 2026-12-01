@@ -125,6 +125,7 @@ from .player import (
     NORMAL_MAX_VOLUME,
     SCALER_KEYS,
     SHADER_FOLDER,
+    SOUND_PRESET_FILTERS,
     STALL_SECONDS,
     VIDEO_SIZE_NAMES,
     apply_user_shaders,
@@ -861,10 +862,30 @@ class MediaWindow(QMainWindow):
         self.volume_slider.setMaximum(top)
         self._status("Volume can now go up to 150%." if on else "Volume goes up to 100%.")
 
+    def _apply_audio_filter(self):
+        """Volume normaliser + sound preset (8.5.0). The preset is left out while Exclusive audio is on."""
+        s = self.settings
+        return set_audio_filter(self.player, s["normalize_volume"], s.get("sound_preset", "off"),
+                                s["audio_exclusive"])
+
+    def set_sound_preset(self, preset):
+        """Settings > Sound preset: off / bass / voice / night (remembered)."""
+        preset = preset if preset in SOUND_PRESET_FILTERS else "off"
+        self.settings["sound_preset"] = preset
+        update_settings(sound_preset=preset)
+        ok = self._apply_audio_filter()
+        if preset == "off":
+            self._status("Sound preset: off (sound as it is).")
+        elif self.settings["audio_exclusive"]:
+            self._status("Sound preset saved; it works when Exclusive audio (bit-perfect) is off.")
+        else:
+            self._status("Sound preset is on." if ok else
+                         "The sound preset could not be started (details in almp.log).")
+
     def set_normalize_volume(self, on):
         self.settings["normalize_volume"] = bool(on)
         update_settings(normalize_volume=bool(on))
-        ok = set_audio_filter(self.player, on)
+        ok = self._apply_audio_filter()
         if on:
             self._status("Loud and quiet parts are evened out." if ok else
                          "The volume normaliser could not be started (details in almp.log).")
@@ -910,6 +931,8 @@ class MediaWindow(QMainWindow):
         self._exclusive_fallback = False
         self._audio_fallback_stage = 0
         self._audio_fallback_confirm = False
+        if self.settings.get("sound_preset", "off") != "off":
+            self._apply_audio_filter()                  # bit-perfect: the preset is left out (8.5.0)
         if sys.platform == "win32":
             changed = set_prop(self.player, "audio-exclusive", bool(on))
         else:
@@ -2398,8 +2421,8 @@ class MediaWindow(QMainWindow):
                     first_picture["logged"] = True
                     log.info("Start-up: playing after %.1f s", seconds_since_start())
 
-            if s["normalize_volume"]:
-                set_audio_filter(self.player, True)
+            if s["normalize_volume"] or (s.get("sound_preset", "off") != "off" and not s["audio_exclusive"]):
+                self._apply_audio_filter()
             if s["subtitle_background"]:
                 for k, v in subtitle_background_options(True).items():
                     set_prop(self.player, k, v)

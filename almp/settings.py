@@ -50,6 +50,8 @@ ENHANCE_CHOICES = [("Automatic (built-in FSRCNNX, low-quality videos only)", "au
                    ("Off", "off")]
 REPLAYGAIN_CHOICES = [("Automatic (album or track volume)", "auto"), ("Track volume", "track"),
                       ("Album volume", "album"), ("Off", "off")]
+SOUND_PRESET_CHOICES = [("Off (sound as it is)", "off"), ("More bass", "bass"),
+                        ("Clearer voices", "voice"), ("Night (softer loud parts)", "night")]
 
 DEFAULTS = {
     "volume": 100,
@@ -78,6 +80,8 @@ DEFAULTS = {
     "enhance": "auto",             # v8.2.7: picture sharpening for low-quality videos: auto / own / off
     "replaygain": "off",           # v8.2.7: ReplayGain tags: auto / track / album / off. Off by default:
                                    # with a partly tagged library it makes the tagged albums quieter
+    "sound_preset": "off",         # v8.5.0: off / bass / voice / night (never with Exclusive audio)
+    "restore_playlist": False,     # v8.5.0: opt-in: reload the last playlist after the window is up
 }
 
 
@@ -196,6 +200,9 @@ def effective_settings(raw):
     out["audio_exclusive_device"] = dev if isinstance(dev, str) and dev.startswith("alsa/") else ""
     rg = raw.get("replaygain", "off")
     out["replaygain"] = rg if rg in {v for _l, v in REPLAYGAIN_CHOICES} else "off"
+    sp = raw.get("sound_preset", "off")
+    out["sound_preset"] = sp if sp in {v for _l, v in SOUND_PRESET_CHOICES} else "off"
+    out["restore_playlist"] = _as_bool(raw.get("restore_playlist", False), False)
     return out
 
 
