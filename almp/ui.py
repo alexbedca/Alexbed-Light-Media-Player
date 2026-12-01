@@ -579,6 +579,7 @@ class MediaWindow(QMainWindow):
             self._status("No next chapter." if direction > 0 else "This is the first chapter.")
             return
         try:
+            self._output_watch.mark_seek(time.monotonic())
             self.player.seek(target, reference="absolute", precision="exact")
         except Exception:          # noqa: BLE001
             log.debug("Chapter seek ignored", exc_info=True)
@@ -1268,6 +1269,7 @@ class MediaWindow(QMainWindow):
         try:
             if self.player.idle_active:
                 return
+            self._output_watch.mark_seek(time.monotonic())
             self.player.seek(seconds, reference="relative")
         except Exception:          # noqa: BLE001
             log.debug("Seek ignored", exc_info=True)
@@ -3181,6 +3183,7 @@ class MediaWindow(QMainWindow):
             if self.player.idle_active:
                 return
             target = self.progress_slider.value() if value is None else value
+            self._output_watch.mark_seek(time.monotonic())
             self.player.seek(target, reference="absolute", precision="exact" if exact else "keyframes")
         except Exception:          # noqa: BLE001
             log.debug("Seek ignored", exc_info=True)
@@ -3659,6 +3662,7 @@ class MediaWindow(QMainWindow):
         self._played_paths.add(path)
         self._last_tick_key = None
         self._clear_ab_loop()                     # a new file starts without A-B repeat
+        self._output_watch.reset()                # and the output watch measures afresh
         self._chapters_for, self._chapter_times = None, []
         self.progress_slider.set_marks(())
 

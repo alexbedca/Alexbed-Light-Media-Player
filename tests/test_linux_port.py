@@ -1070,6 +1070,7 @@ def test_output_watch_catches_drift_and_missing_output_but_not_seeks():
             t += 0.25
             pos += 0.25 * rate
             if jump_at is not None and i == jump_at:
+                watch.mark_seek(t)                         # ALMP's own seek (arrow key, seek bar...)
                 pos += 60                                  # the user seeks a minute ahead
             r = watch.feed(t, pos, 1.0, ao, has_audio)
             if r:
@@ -1086,3 +1087,35 @@ def test_output_watch_catches_drift_and_missing_output_but_not_seeks():
     assert run(OutputWatch(), 80, jump_at=20)[0] is None           # a seek is not "drift"
     reason, _t = run(OutputWatch(), 80, rate=0.0)
     assert reason == "stuck"
+
+
+def test_output_watch_catches_a_racing_clock_and_a_flickering_output():
+    # Ubuntu VM, 8.5.0 test build: the clock raced at ~9x (2.3 s of track per 0.25 s look) and the output
+    # flickered on now and then; the first OutputWatch took every jump for a seek and never fired.
+    from almp.player import OutputWatch
+    w, t, pos, reason = OutputWatch(), 0.0, 12.0, None
+    for i in range(40):
+        t += 0.25
+        pos += 2.3
+        reason = w.feed(t, pos, 1.0, ao_present=(i % 5 == 0), has_audio=True)
+        if reason:
+            break
+    assert reason in ("drift", "no_ao") and t <= 2.0                  # caught within 2 s
+    # flickering output alone (clock at normal speed): more than half the time without an output
+    w, t, pos, reason = OutputWatch(), 0.0, 5.0, None
+    for i in range(40):
+        t += 0.25
+        pos += 0.25
+        reason = w.feed(t, pos, 1.0, ao_present=(i % 3 == 0), has_audio=True)
+        if reason:
+            break
+    assert reason == "no_ao" and t <= 4.5
+    # ALMP's own seek forward (arrow key, seek bar, chapter) is not a racing clock
+    w, t, pos = OutputWatch(), 0.0, 5.0
+    for i in range(40):
+        t += 0.25
+        pos += 0.25
+        if i == 10:
+            w.mark_seek(t)
+            pos += 60
+        assert w.feed(t, pos, 1.0) is None

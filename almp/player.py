@@ -195,33 +195,55 @@ class OutputWatch:
     """Linux safety net for Exclusive audio (8.5.0). Fed every 250 ms while ALMP should be playing; says when
     the sound output is not really working, in any of the three ways seen on real PCs and VMs:
       * "stuck"  - the clock stands still for STALL_SECONDS (stuck PipeWire output)
-      * "no_ao"  - no sound output for NO_AO_SECONDS while the file has sound (mpv keeps retrying it)
-      * "drift"  - the clock runs more than 25% too fast or too slow for DRIFT_SECONDS (no device to keep
-                   time: seen at 1.6x and 0.45x while another program played)
-    A seek (a jump of more than 1.5 s between two looks) or a pause starts the measuring again."""
+      * "no_ao"  - no sound output for NO_AO_SECONDS in a row, or for more than half of the last
+                   NO_AO_WINDOW seconds (mpv keeps retrying it: the output flickers on and off)
+      * "drift"  - the clock runs more than 25% too fast or too slow for DRIFT_SECONDS, or more than 3x off
+                   for FAST_DRIFT_SECONDS (no device to keep time: seen at 0.45x, 1.6x, 2x and 9x while
+                   another program played)
+    Only ALMP's OWN seeks (mark_seek: arrow keys, seek bar, chapters) and jumps backwards (A-B repeat, Loop
+    One) start the measuring again: a clock racing ahead looks like a forward jump on every look, so a jump
+    alone must not count as a seek (found on Ubuntu, 9x)."""
 
     NO_AO_SECONDS = 2.0
+    NO_AO_WINDOW = 4.0
     DRIFT_SECONDS = 4.0
     DRIFT_LIMIT = 0.25
+    FAST_DRIFT_SECONDS = 1.5
+    SEEK_GRACE = 1.5                 # a seek ALMP asked for can land up to this long after the request
 
     def __init__(self):
         self.reset()
+        self._seek_at = None
 
     def reset(self):
         self._last = None            # (now, pos) of the previous look
         self._still_since = None
         self._no_ao_since = None
         self._base = None            # (now, pos) where the drift measuring started
+        self._ao_log = []            # (now, ao_present) for the share-of-time check
+
+    def mark_seek(self, now):
+        """ALMP itself is about to seek: the next jump is the user's, not a racing clock."""
+        self._seek_at = now
+        self._base = self._still_since = None
 
     def feed(self, now, pos, speed=1.0, ao_present=True, has_audio=True):
         if speed != getattr(self, "_speed", speed):
             self._base = None                                  # speed changed: measure again
         self._speed = speed
         if self._last is not None:
-            dt, dp = now - self._last[0], pos - self._last[1]
-            if dp < -0.05 or dp > max(1.5, 3 * dt * max(speed, 0.1)):
-                self._base = self._still_since = None          # a seek: measure again from here
+            dp = pos - self._last[1]
+            own_seek = self._seek_at is not None and now - self._seek_at <= self.SEEK_GRACE
+            if dp < -0.05 or (own_seek and abs(dp) > 0.5):
+                self._base = self._still_since = None          # a seek or a loop: measure again from here
         self._last = (now, pos)
+        if has_audio:
+            self._ao_log.append((now, bool(ao_present)))
+            self._ao_log = [(t, a) for t, a in self._ao_log if now - t <= self.NO_AO_WINDOW]
+            if (now - self._ao_log[0][0] >= self.NO_AO_WINDOW - 0.3
+                    and sum(1 for _t, a in self._ao_log if not a) > len(self._ao_log) / 2):
+                self.reset()
+                return "no_ao"
         if has_audio and not ao_present:
             if self._no_ao_since is None:
                 self._no_ao_since = now
@@ -237,13 +259,17 @@ class OutputWatch:
             return "stuck"
         if self._base is None:
             self._base = (now, pos)
-        elif now - self._base[0] >= self.DRIFT_SECONDS:
-            wall = (now - self._base[0]) * max(speed, 0.1)
-            ratio = (pos - self._base[1]) / wall
-            self._base = (now, pos)
-            if pos > 0.5 and abs(ratio - 1.0) > self.DRIFT_LIMIT and abs(ratio) > 0.01:
-                self.reset()
-                return "drift"
+            return None
+        span = now - self._base[0]
+        if span >= self.FAST_DRIFT_SECONDS:
+            ratio = (pos - self._base[1]) / (span * max(speed, 0.1))
+            far_off = ratio > 3.0                                  # racing: a 30 s track ends in seconds
+            if far_off or span >= self.DRIFT_SECONDS:
+                if span >= self.DRIFT_SECONDS:
+                    self._base = (now, pos)
+                if pos > 0.5 and (far_off or (abs(ratio - 1.0) > self.DRIFT_LIMIT and abs(ratio) > 0.01)):
+                    self.reset()
+                    return "drift"
         return None
 
 
