@@ -946,9 +946,10 @@ def test_exclusive_output_choice_and_busy_fallback(win, monkeypatch):  # noqa: F
     assert "busy" in said[-1] and win._exclusive_fallback
     win._handle_end_file("EOF")                                   # the music file ended without sound
     assert played == [0]
+    # 8.3.1: PipeWire (exclusive) refused too (another program plays): one more step, normal shared sound
     win._mpv_log("error", "cplayer", "Could not open/initialize audio device -> no sound.")
     qapp_.processEvents()
-    assert len(said) == 1                                         # only once
+    assert len(said) == 2 and "shared" in said[-1] and props["audio-exclusive"] == "no"
     d.close()
     win.settings["audio_exclusive"] = False
 
@@ -964,3 +965,95 @@ def test_menu_entry_covers_the_types_linux_gives_almps_files():
     assert needed <= set(pl.MIME_TYPES)
     assert len(pl.MIME_TYPES) == len(set(pl.MIME_TYPES))          # no doubles
     assert "MimeType=" + ";".join(pl.MIME_TYPES) + ";" in pl.desktop_entry_text("/opt/ALMP/ALMP")
+
+
+# --- 8.3.1: Exclusive audio falls back step by step, honest messages, remote Back ---
+
+def test_audio_fallback_goes_down_to_the_normal_shared_output():
+    from almp import player
+    stage, opts, label = player.audio_fallback_step(0, "alsa/hdmi:CARD=HDMI,DEV=0")
+    assert stage == 1 and opts == {"audio_exclusive": "yes", "audio_device": "auto"} and "exclusive" in label
+    stage, opts, label = player.audio_fallback_step(1, "alsa/hdmi:CARD=HDMI,DEV=0")
+    assert stage == 2 and opts == {"audio_exclusive": "no", "audio_device": "auto"} and "shared" in label
+    # "Through PipeWire (exclusive)" chosen (no device): straight to shared, which always works
+    assert player.audio_fallback_step(0, "")[0] == 2
+    assert player.audio_fallback_step(2, "") is None
+    for st in (0, 1):
+        assert "audio_format" not in player.audio_fallback_step(st, "alsa/hdmi:x")[1]   # never a refused value
+
+
+def test_remote_back_closes_the_drawer_then_leaves_fullscreen():
+    from almp.logic import back_action
+    assert back_action(True, True) == "close_drawer"
+    assert back_action(True, False) == "leave_fullscreen"
+    assert back_action(False, True) is None and back_action(False, False) is None
+
+
+@qt
+def test_exclusive_fallback_steps_and_only_claims_sound_when_the_clock_runs(win, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sys, "platform", "linux")
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = "alsa/hdmi:CARD=HDMI,DEV=0"
+    win._check_exclusive_output()                     # Direct device busy
+    assert win.player.props["audio-exclusive"] == "yes" and win.player.props["audio-device"] == "auto"
+    assert "trying" in win.status_label.text() and "Sound now plays" not in win.status_label.text()
+    win._check_exclusive_output()                     # PipeWire exclusive also refused (another program plays)
+    assert win.player.props["audio-exclusive"] == "no"
+    win._confirm_audio_fallback(0.0)                  # clock still at 0: no "it works" message yet
+    assert "Sound now plays" not in win.status_label.text()
+    win._confirm_audio_fallback(1.2)                  # clock runs: now say so
+    assert "Sound now plays through the normal shared output" in win.status_label.text()
+    win._check_exclusive_output()                     # even the normal output failed: say that honestly
+    assert "could not open any sound output" in win.status_label.text()
+    win.set_audio_exclusive(True)                     # choosing again in Settings starts over
+    assert win._audio_fallback_stage == 0
+
+
+@qt
+def test_stuck_clock_triggers_the_fallback(win, monkeypatch):  # noqa: F811
+    from almp import ui
+    monkeypatch.setattr(sys, "platform", "linux")
+    win.settings["audio_exclusive"] = True
+    win.settings["audio_exclusive_device"] = ""
+    win.player.idle_active = False
+    win.player.pause = False
+    win.player.seeking = False
+    win.player.paused_for_cache = False
+    clock = [100.0]
+    monkeypatch.setattr(ui.time, "monotonic", lambda: clock[0])
+    win._check_stall(0.0)
+    clock[0] += ui.STALL_SECONDS - 0.5
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 0             # not yet
+    clock[0] += 1.0
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 2 and win.player.props["audio-exclusive"] == "no"
+    win.player.pause = True                           # paused by the user: never a "stall"
+    clock[0] += 60
+    win._check_stall(0.0)
+    win._check_stall(0.0)
+    assert win._audio_fallback_stage == 2
+
+
+@qt
+def test_backspace_in_fullscreen_leaves_it_but_still_deletes_in_search(win, monkeypatch):  # noqa: F811
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication.instance()
+    calls = []
+    monkeypatch.setattr(win, "_toggle_fullscreen", lambda: calls.append("fs"))
+    monkeypatch.setattr(win, "_toggle_fs_playlist", lambda: calls.append("drawer"))
+    win._is_fullscreen, win._fs_drawer_wanted = True, True
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Back, Qt.KeyboardModifier.NoModifier))
+    win._fs_drawer_wanted = False
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier))
+    assert calls == ["drawer", "fs"]
+    win._is_fullscreen = False
+    win.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier))
+    assert calls == ["drawer", "fs"]                  # normal window: nothing happens
+    win.search_edit.setText("abc")                    # a text box keeps its Backspace
+    win.search_edit.setFocus()
+    app.sendEvent(win.search_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace,
+                                              Qt.KeyboardModifier.NoModifier))
+    assert win.search_edit.text() == "ab"

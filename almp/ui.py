@@ -80,6 +80,7 @@ from .logic import (
     SPEED_CHOICES,
     MediaCommandFilter,
     add_to_queue,
+    back_action,
     decide_after_track_end,
     extend_sleep_ms,
     fmt_time,
@@ -120,8 +121,10 @@ from .player import (
     NORMAL_MAX_VOLUME,
     SCALER_KEYS,
     SHADER_FOLDER,
+    STALL_SECONDS,
     VIDEO_SIZE_NAMES,
     apply_user_shaders,
+    audio_fallback_step,
     audio_format_text,
     enhance_shaders,
     exclusive_audio_options,
@@ -277,6 +280,13 @@ class MediaWindow(QMainWindow):
         self._positions = load_positions() if self.settings["resume_long_files"] else {}
         if not self.settings["resume_long_files"]:
             forget_positions()             # privacy: no saved places unless the option is on
+
+        # Linux Exclusive audio fallback (8.3.1): step, "it works" message pending, stuck-clock watch
+        self._exclusive_fallback = False
+        self._audio_fallback_stage = 0
+        self._audio_fallback_confirm = False
+        self._audio_fallback_label = ""
+        self._stall_last_pos = self._stall_since = None
 
         self.track_timer = QTimer(self)
         self.track_timer.setInterval(250)
@@ -485,6 +495,15 @@ class MediaWindow(QMainWindow):
     def keyPressEvent(self, event):
         key = event.key()
         mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if key == Qt.Key.Key_Back or (key == Qt.Key.Key_Backspace and mods == Qt.KeyboardModifier.NoModifier):
+            # A remote's Back button (APPCOMMAND_BROWSER_BACK = Qt Key_Back; many remotes send Backspace).
+            # Only reached when no text box used the key, so Backspace still deletes in Search.
+            action = back_action(self._is_fullscreen, self._fs_drawer_wanted)
+            if action == "close_drawer":
+                self._toggle_fs_playlist()
+            elif action == "leave_fullscreen":
+                self._toggle_fullscreen()
+            return
         if mods == Qt.KeyboardModifier.NoModifier:
             if key == Qt.Key.Key_Space:
                 self.play_or_resume()
@@ -824,6 +843,8 @@ class MediaWindow(QMainWindow):
         self.settings["audio_exclusive"] = bool(on)
         update_settings(audio_exclusive=bool(on))
         self._exclusive_fallback = False
+        self._audio_fallback_stage = 0
+        self._audio_fallback_confirm = False
         if sys.platform == "win32":
             changed = set_prop(self.player, "audio-exclusive", bool(on))
         else:
@@ -859,6 +880,8 @@ class MediaWindow(QMainWindow):
         self.settings["audio_exclusive_device"] = name
         update_settings(audio_exclusive_device=name)
         self._exclusive_fallback = False
+        self._audio_fallback_stage = 0
+        self._audio_fallback_confirm = False
         if self.settings["audio_exclusive"] and self.player is not None and self._apply_exclusive_options():
             try:
                 self.player.command("ao-reload")
@@ -871,16 +894,25 @@ class MediaWindow(QMainWindow):
             self._bridge.audio_device_failed.emit()
 
     def _check_exclusive_output(self):
-        """If the chosen device could not be opened (busy: another program or PipeWire is using it, or it
-        cannot play this format), play through PipeWire (exclusive) instead and say so."""
+        """Exclusive audio could not open its output (Linux). Step down one level and play the track again:
+        Direct device -> PipeWire (exclusive) -> PipeWire shared (normal sound). Exclusive also fails when
+        another program is already playing through PipeWire (found 2026-11-26: the fallback asked for
+        exclusive again and the track sat at 0:00), so the last step is always the normal shared output.
+        The "it works" message only appears once the clock really runs (_confirm_audio_fallback)."""
         if (not sys.platform.startswith("linux") or not self.settings["audio_exclusive"]
-                or not self.settings.get("audio_exclusive_device") or self.player is None
-                or getattr(self, "_exclusive_fallback", False)):
+                or self.player is None):
             return
-        log.warning("Exclusive audio: %s could not be opened; using PipeWire (exclusive)",
-                    self.settings["audio_exclusive_device"])
+        stage = getattr(self, "_audio_fallback_stage", 0)
+        step = audio_fallback_step(stage, self.settings.get("audio_exclusive_device", ""))
+        if step is None:
+            log.warning("Exclusive audio: no output could be opened, also not the normal one")
+            self._status("ALMP could not open any sound output. Check the system sound settings, or turn "
+                         "off Exclusive audio in Settings > Music.", announce=True)
+            return
+        self._audio_fallback_stage, options, label = step
         self._exclusive_fallback = True
-        for key, value in exclusive_audio_options(True, "", sys.platform).items():
+        log.warning("Exclusive audio: output could not be opened; trying %s", label)
+        for key, value in options.items():
             set_prop(self.player, key.replace("_", "-"), value)
         try:
             self.player.command("ao-reload")
@@ -889,8 +921,42 @@ class MediaWindow(QMainWindow):
             log.debug("ao-reload refused", exc_info=True)
         # A music file ends at once without a sound device: play the same track again, do not skip it.
         self._audio_fallback_replay = self.current_path
-        self._status("The chosen sound device is busy or cannot play this file: ALMP plays through "
-                     "the normal output (PipeWire, exclusive) for now.", announce=True)
+        self._audio_fallback_label = label
+        self._audio_fallback_confirm = True
+        self._stall_since = None
+        self._status(f"The chosen sound output is busy or cannot play this file: trying {label}…",
+                     announce=True)
+
+    def _confirm_audio_fallback(self, current_time):
+        """Called from the position timer: say the fallback works only once the clock really moves."""
+        if getattr(self, "_audio_fallback_confirm", False) and current_time > 0.5:
+            self._audio_fallback_confirm = False
+            self._status(f"Sound now plays through {self._audio_fallback_label} (for this session). "
+                         "Settings > Music > Exclusive audio sets it back.", announce=True)
+
+    def _check_stall(self, current_time):
+        """Linux safety net: playing, not paused or seeking, but the clock has not moved for 3 s (seen on a
+        real PC with a stuck PipeWire output). Treat it like an output that could not be opened."""
+        if not sys.platform.startswith("linux") or not self.settings["audio_exclusive"] or not self.player:
+            self._stall_since = None
+            return
+        try:
+            moving_possible = not (self.player.pause or self.player.idle_active or self.player.seeking
+                                   or self.player.paused_for_cache)
+        except Exception:          # noqa: BLE001 - mpv between files
+            moving_possible = False
+        now = time.monotonic()
+        last = getattr(self, "_stall_last_pos", None)
+        if not moving_possible:
+            self._stall_last_pos = self._stall_since = None
+            return
+        if last is None or abs(current_time - last) > 0.01 or getattr(self, "_stall_since", None) is None:
+            self._stall_last_pos, self._stall_since = current_time, now
+            return
+        if now - self._stall_since >= STALL_SECONDS:
+            self._stall_last_pos = self._stall_since = None
+            log.warning("Playback clock stuck at %.1f s for %d s", current_time, STALL_SECONDS)
+            self._check_exclusive_output()
 
     def set_upscaling(self, level):
         """Settings > Video upscaling: Standard / Sharp / High quality (mpv's built-in scalers only)."""
@@ -2955,6 +3021,8 @@ class MediaWindow(QMainWindow):
                 self.time_label.setText(f"{fmt_time(current_time)} / {fmt_time(duration)}")
                 if current_time > 0:
                     self._error_streak = 0
+            self._confirm_audio_fallback(current_time)
+            self._check_stall(current_time)
             if self._format_path != self.current_path:
                 self._update_format_label()
             if self._enhance_for != self.current_path:

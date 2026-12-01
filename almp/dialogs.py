@@ -71,6 +71,7 @@ REPLAYGAIN_NOTE = ("Uses the volume levels stored in the files (ReplayGain tags)
 KEYBOARD_ROWS = [
     ("Space", "Play / pause"),
     ("F  /  Esc", "Fullscreen / leave fullscreen"),
+    ("Backspace / remote Back", "In fullscreen: close the playlist, then leave fullscreen"),
     ("Left / Right", "Go back / forward 5 seconds"),
     ("Up / Down", "Volume (in the playlist: move up and down the list)"),
     ("Page Up / Page Down", "Previous / next track"),

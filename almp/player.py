@@ -187,6 +187,22 @@ def is_hdmi_device(device):
     return str(device or "").startswith("alsa/hdmi:")
 
 
+# Linux: seconds the clock may stand still while playing before ALMP treats the sound output as stuck.
+STALL_SECONDS = 4
+
+
+def audio_fallback_step(stage, device):
+    """Next step when Exclusive audio's output could not be opened (Linux). stage: 0 = as chosen,
+    1 = PipeWire (exclusive), 2 = PipeWire shared (normal sound). Returns (new stage, mpv options, label
+    for the status line), or None when even the normal output failed. A chosen Direct device first falls
+    back to PipeWire (exclusive); that also fails while another program plays, so shared comes last."""
+    if stage == 0 and device:
+        return 1, exclusive_audio_options(True, "", "linux"), "the normal output (PipeWire, exclusive)"
+    if stage < 2:
+        return 2, exclusive_audio_options(False, "", "linux"), "the normal shared output (PipeWire)"
+    return None
+
+
 def audio_output_failed(player):
     """True when a file with sound plays but mpv has no audio output (e.g. the chosen device is busy)."""
     try:

@@ -191,6 +191,7 @@ Check the download first: `sha256sum -c ALMP-vX.Y.Z-Linux-x86_64.tar.gz.sha256.t
 |---|---|
 | Space | Play / pause (when a button has the focus, Space presses that button) |
 | F, Esc | Fullscreen / leave fullscreen |
+| Backspace, remote Back | In fullscreen: close the playlist, then leave fullscreen (new in 8.3.1) |
 | Left / Right | Seek 5 seconds |
 | Up / Down | Volume (in the playlist: move up and down the list) |
 | Page Up / Page Down | Previous / next track |

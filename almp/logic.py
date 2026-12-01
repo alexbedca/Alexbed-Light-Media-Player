@@ -284,3 +284,11 @@ def tv_scale(mode, fullscreen, screen_height_px):
     if mode == "always":
         return max(1.5, f)
     return f if fullscreen else 1.0
+
+
+def back_action(fullscreen, drawer_open):
+    """What a remote's Back button (or Backspace) does: in fullscreen, first close the playlist drawer,
+    then leave fullscreen. In a normal window it does nothing (no surprise jumps)."""
+    if not fullscreen:
+        return None
+    return "close_drawer" if drawer_open else "leave_fullscreen"
