@@ -342,3 +342,26 @@ def chapter_marks(times, duration):
     if not duration or duration <= 0:
         return []
     return [t / duration for t in times if 0 < t < duration]
+
+
+# ------------------------------------------------------------------ 8.6.0: picture controls
+# mpv's video equalizer: each value runs from -100 to 100, 0 is the video as it is.
+# Done by the video output (a few extra multiply-adds per pixel), so no extra decoder and no lag.
+PICTURE_PROPERTIES = ("brightness", "contrast", "gamma")
+PICTURE_STEP = 5
+PICTURE_LIMIT = 100
+
+
+def picture_step(current, delta, step=PICTURE_STEP, limit=PICTURE_LIMIT):
+    """The next brightness/contrast/gamma value: one small step up (+1) or down (-1), kept in range."""
+    try:
+        current = int(round(float(current)))
+    except (TypeError, ValueError):
+        current = 0
+    return max(-limit, min(limit, current + int(delta) * step))
+
+
+def picture_text(values):
+    """Status-line text for the picture values, e.g. "Picture: brightness +10, gamma -5"."""
+    changed = [f"{name} {int(values.get(name, 0)):+d}" for name in PICTURE_PROPERTIES if values.get(name)]
+    return "Picture: " + (", ".join(changed) if changed else "as the video is (reset)")

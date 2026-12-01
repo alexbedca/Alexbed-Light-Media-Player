@@ -73,6 +73,7 @@ from .logic import (
     LOOP_QUICK_END_LIMIT,
     LOOP_QUICK_END_SECONDS,
     LOOP_TIPS,
+    PICTURE_PROPERTIES,
     REMOVE_PLAYED_LOOP_ALL_TIP,
     REMOVE_PLAYED_TIP,
     SLEEP_CLOSE,
@@ -92,6 +93,8 @@ from .logic import (
     next_loop_mode,
     parse_speed,
     pick_shuffle_index,
+    picture_step,
+    picture_text,
     remove_played_for_loop,
     remove_played_to_save,
     resume_start_for,
@@ -304,6 +307,8 @@ class MediaWindow(QMainWindow):
         self._ab_a = self._ab_b = None
         self._chapters_for, self._chapter_times, self._duration_for_marks = None, [], 0
         self._fs_scale, self._base_icon_sizes = 1.0, None      # 8.5.0: TV-size fullscreen bar
+        # 8.6.0: brightness / contrast / gamma of the video that is playing (back to 0 for every new file)
+        self._picture = dict.fromkeys(PICTURE_PROPERTIES, 0)
 
         self.track_timer = QTimer(self)
         self.track_timer.setInterval(250)
@@ -1503,6 +1508,41 @@ class MediaWindow(QMainWindow):
             act.setChecked(mode == self._video_size)
             act.triggered.connect(lambda checked=False, m=mode: self.set_video_size(m))
 
+    def _fill_picture_menu(self, menu):
+        """8.6.0: brightness, contrast and gamma in small steps, with Reset. Only for this file."""
+        names = {"brightness": ("Brighter", "Darker"), "contrast": ("More contrast", "Less contrast"),
+                 "gamma": ("Gamma up (lighter midtones)", "Gamma down (darker midtones)")}
+        for i, prop in enumerate(PICTURE_PROPERTIES):
+            if i:
+                menu.addSeparator()
+            up, down = names[prop]
+            value = self._picture.get(prop, 0)
+            now = f"  (now {value:+d})" if value else ""
+            menu.addAction(up + now, lambda checked=False, p=prop: self.step_picture(p, 1))
+            menu.addAction(down, lambda checked=False, p=prop: self.step_picture(p, -1))
+        menu.addSeparator()
+        reset = menu.addAction("Reset picture", lambda: self._reset_picture())
+        reset.setEnabled(any(self._picture.values()))
+
+    def step_picture(self, prop, delta):
+        """One small step of brightness / contrast / gamma for the video that is playing."""
+        if prop not in self._picture:
+            return None
+        value = picture_step(self._picture[prop], delta)
+        if set_prop(self.player, prop, value):
+            self._picture[prop] = value
+        self._status(picture_text(self._picture), announce=True)
+        return self._picture[prop]
+
+    def _reset_picture(self, announce=True):
+        """Back to the picture as it is in the file (menu Reset, and every new file)."""
+        changed = [p for p, v in self._picture.items() if v]
+        for prop in changed:
+            set_prop(self.player, prop, 0)
+            self._picture[prop] = 0
+        if announce:
+            self._status(picture_text(self._picture), announce=True)
+
     def show_video_menu(self, pos):
         """Right-click on the video or album art."""
         menu = self._new_menu()
@@ -1513,6 +1553,8 @@ class MediaWindow(QMainWindow):
         menu.addSeparator()
         if self.player and not self.player.idle_active:
             self._fill_tracks_menu(menu)
+            if self.current_path and not is_audio_path(self.current_path):
+                self._fill_picture_menu(menu.addMenu("Picture"))
             menu.addAction("Take snapshot (S)", self.take_snapshot)
             self._fill_video_size_menu(menu.addMenu("Video size"))
         menu.addAction("Leave fullscreen (Esc)" if self._is_fullscreen else "Fullscreen (F)", self._toggle_fullscreen)
@@ -3689,6 +3731,7 @@ class MediaWindow(QMainWindow):
         self._played_paths.add(path)
         self._last_tick_key = None
         self._clear_ab_loop()                     # a new file starts without A-B repeat
+        self._reset_picture(announce=False)       # and with the picture as it is
         self._output_watch.reset()                # and the output watch measures afresh
         self._start_stuck_since = None
         self._chapters_for, self._chapter_times = None, []
