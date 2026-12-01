@@ -426,3 +426,12 @@ def test_a_cue_opened_by_itself_is_added_and_counts_as_music(tmp_path):
     assert source_file(cue) == str(tmp_path / "album.flac") and source_file("x.mp3") == "x.mp3"
     (tmp_path / "bad.cue").write_text("REM", encoding="utf-8")
     assert list(iter_targets([str(tmp_path / "bad.cue")])) == []
+
+
+def test_a_cue_naming_album_wav_finds_album_flac(tmp_path):
+    # Real rips: the sheet says "album.wav" (as ripped), the folder holds the FLAC. mpv opens it the same way.
+    from almp.media import cue_audio_file
+    _album(tmp_path, audio="album.flac", text=CUE.format(name="album.wav"))
+    assert cue_audio_file(str(tmp_path / "album.cue")).endswith("album.flac")
+    (tmp_path / "album.mp3").write_bytes(b"x")                   # two could fit: none is used
+    assert cue_audio_file(str(tmp_path / "album.cue")) is None
