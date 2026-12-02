@@ -119,7 +119,8 @@ or right-click it and choose <b>Move up</b> / <b>Move down</b>.</p>
 <p>A folder with one big album file and its .cue sheet (album.flac + album.cue) is listed once; the songs
 are chapters (marks on the seek bar, Ctrl+Left / Ctrl+Right).</p>
 <h3>Bigger text and buttons</h3>
-<p>Click the <b>gear</b> button, then choose an <b>Interface size</b> and press <b>Apply now</b>.
+<p>On a TV ALMP is already bigger (<b>Interface size: Automatic</b>). To choose yourself, click the
+<b>gear</b> button, then choose an <b>Interface size</b> and press <b>Apply now</b>.
 <b>High contrast</b> (black, white and yellow) is there too, and on the half-circle button.</p>
 <h3>Stop playing after a while</h3>
 <p>Click the <b>clock</b> button and choose a time, or <b>At the end of this track</b>.
@@ -372,7 +373,9 @@ class SettingsDialog(QDialog):
                             "screen, by the size the screen reports: a monitor of 32\" or less, or an ultrawide monitor, "
                             "keeps normal sizes; a bigger screen (a TV) gets up to twice the size. Always big also does it on monitors; Never "
                             "keeps the normal sizes. No restart needed."))
-        self.scale_note = _note("The size changes after ALMP restarts. Your playlist is not kept when it "
+        self.scale_note = _note("Automatic: the whole app at 150% on a TV (a screen over 32\", or one that "
+                                "reports only its shape, as TVs and AV receivers do), 100% on monitors and laptops. "
+                                "The size changes after ALMP restarts. Your playlist is not kept when it "
                                 "restarts, unless \"Open the last playlist\" is on (Playback).")
         lay.addWidget(self.scale_note)
         lay.addWidget(_line())
