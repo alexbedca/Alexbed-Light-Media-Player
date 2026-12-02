@@ -162,3 +162,71 @@ def test_alexanders_yamaha_rx_v379_with_no_size_is_a_tv():
     assert screensize.ui_scale_for_edid(screensize.edid_size_mm(e), e) == 1.5
     line = screensize.describe_screen(None, 'EDID YMH31AD ("RX-V379")', 1.5, e)
     assert "AV receiver -> TV" in line and 'YMH31AD ("RX-V379")' in line and "= 150%" in line
+
+
+# ------------------------------------------------------------------ Alexander's rule: Automatic first, a choice wins
+
+def _saved(tmp_path):
+    import json
+    p = tmp_path / "settings.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def test_rule_1_first_start_and_old_files_are_automatic():
+    assert effective_settings({})["ui_scale"] == "auto"                            # first start
+    assert effective_settings({"volume": 40, "shuffle": True})["ui_scale"] == "auto"   # old file, never chose
+    assert effective_settings({})["large_buttons"] == "auto"
+
+
+def test_rule_2_a_picked_size_is_kept_and_detection_never_overrides_it(tmp_path, monkeypatch):
+    from almp import settings
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    for picked in (1.0, 1.25, 1.5, 2.0):
+        settings.update_settings(ui_scale=picked)
+        s = effective_settings(settings.load_settings())                            # a restart / an update
+        assert s["ui_scale"] == picked
+        for detected in (1.0, 1.5):                                                 # monitor or TV detected
+            monkeypatch.setattr(screensize, "_cache", {"scale": detected})
+            assert screensize.resolve_ui_scale(s["ui_scale"]) == picked             # Normal on a TV stays Normal
+
+
+def test_rule_3_picking_automatic_again_detects_again(tmp_path, monkeypatch):
+    from almp import settings
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    settings.update_settings(ui_scale=1.0)
+    settings.update_settings(ui_scale="auto")
+    assert _saved(tmp_path)["ui_scale"] == "auto"
+    s = effective_settings(settings.load_settings())
+    monkeypatch.setattr(screensize, "_cache", {"scale": 1.5})
+    assert screensize.resolve_ui_scale(s["ui_scale"]) == 1.5
+
+
+def test_rule_4_tv_size_in_fullscreen_keeps_the_choice(tmp_path, monkeypatch):
+    from almp import settings
+    from almp.logic import tv_scale
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    for picked, on_tv, on_monitor in (("auto", 2.0, 1.0), ("always", 2.0, 2.0), ("never", 1.0, 1.0)):
+        settings.update_settings(large_buttons=picked)
+        s = effective_settings(settings.load_settings())
+        assert s["large_buttons"] == picked
+        assert tv_scale(s["large_buttons"], True, 1080, 55.0) == on_tv
+        assert tv_scale(s["large_buttons"], True, 1080, 23.8) == on_monitor
+
+
+from test_v824_features import qapp, qt, win  # noqa: E402,F401  (shared window fixtures)
+
+
+@qt
+def test_settings_window_saves_automatic_and_numbers(win, monkeypatch):  # noqa: F811
+    from almp import settings
+    monkeypatch.setattr(screensize, "_cache", {"scale": 1.5, "report": "x"})
+    win.save_ui_scale(1.0)
+    assert settings.load_settings()["ui_scale"] == 1.0 and win.settings["ui_scale"] == 1.0
+    win.save_ui_scale("auto")
+    assert settings.load_settings()["ui_scale"] == "auto" and win.settings["ui_scale"] == "auto"
+    dlg = win.show_settings()
+    assert dlg.scale.currentText() == "Automatic (bigger on a TV)"
+    dlg.close()
