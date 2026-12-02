@@ -2283,7 +2283,9 @@ class MediaWindow(QMainWindow):
             b.setMinimumWidth(round((w if wide else (64 if b is self.play_button else 48)) * k))
         self.previous_button.setText("Prev" if wide else "")
         self.next_button.setText("Next" if wide else "")
-        self._set_play_ui(self._is_playing())
+        # 8.6.1: keep the play state the button already shows. Asking mpv here cost about 13 ms per read
+        # while mpv was resizing its picture (twice per fullscreen switch), so the stretched picture stayed longer.
+        self._set_play_ui(self.play_button.accessibleName() == "Pause")
         in_row2 = self.tools_row_layout.indexOf(self.tools_box) >= 0
         if mode == "narrow" and not in_row2:
             self.controls_layout.removeWidget(self.tools_box)
@@ -3619,9 +3621,17 @@ class MediaWindow(QMainWindow):
         else:
             self._pre_fs_maximized = self.isMaximized()
             self._pre_fs_geometry = None if self.isMaximized() else self.geometry()
-            self.showFullScreen()
+            # 8.6.1: the same order as when leaving: the fullscreen arrangement (bar and playlist as hidden
+            # overlays, TV size) first, then the window state. Before, the first fullscreen picture was the
+            # normal layout blown up to the whole screen, with the playlist panel on the right.
             self._is_fullscreen = True
-            self._enter_fullscreen_ui()
+            self.setUpdatesEnabled(False)
+            try:
+                self._enter_fullscreen_ui()
+                self._apply_tv_mode()
+            finally:
+                self.setUpdatesEnabled(True)
+            self.showFullScreen()
             self._fs_drawer_wanted = False
             if self.current_path:
                 self._set_fs_title(Path(self.current_path).name)
