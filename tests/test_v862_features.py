@@ -74,11 +74,11 @@ def test_automatic_is_the_default_and_a_users_choice_wins(monkeypatch):
 def test_automatic_ui_scale_reads_the_screen_once(monkeypatch):
     calls = []
     monkeypatch.setattr(screensize, "_cache", {})
-    monkeypatch.setattr(screensize, "screen_info", lambda platform=None: (calls.append(1) or (1209, 680), "test"))
+    monkeypatch.setattr(screensize, "screen_info", lambda platform=None: (calls.append(1) or (1209, 680), "test", None))
     assert screensize.automatic_ui_scale() == 1.5
     assert screensize.automatic_ui_scale() == 1.5 and len(calls) == 1
     monkeypatch.setattr(screensize, "_cache", {})
-    monkeypatch.setattr(screensize, "screen_info", lambda platform=None: (None, "test"))
+    monkeypatch.setattr(screensize, "screen_info", lambda platform=None: (None, "test", None))
     assert screensize.automatic_ui_scale() == 1.0                   # unknown: normal size
 
 
@@ -121,3 +121,35 @@ def test_edid_name():
     e[72:90] = bytes([0, 0, 0, 0xFC, 0]) + b"SAMSUNG\n     "
     assert screensize.edid_name(bytes(e)) == "SAMSUNG"
     assert screensize.edid_name(_edid()) == ""
+
+
+def _receiver_edid(maker="YMH", name=b"RX-V685", cm=(0, 0)):
+    e = bytearray(_edid(cm=cm, dtd_mm=None))
+    v = 0
+    for ch in maker:
+        v = (v << 5) | (ord(ch) - 64)
+    e[8], e[9] = v >> 8, v & 0xFF
+    e[72:90] = bytes([0, 0, 0, 0xFC, 0]) + (name + b"\n" + b" " * 13)[:13]
+    return bytes(e)
+
+
+def test_edid_maker_code():
+    assert screensize.edid_maker(_receiver_edid("YMH")) == "YMH"
+    assert screensize.edid_maker(_receiver_edid("SAM", b"SAMSUNG")) == "SAM"
+    assert screensize.edid_maker(b"junk") == ""
+
+
+def test_an_av_receiver_without_a_size_counts_as_a_tv():
+    assert screensize.ui_scale_for_edid(None, _receiver_edid("YMH", b"RX-V685")) == 1.5       # Yamaha
+    assert screensize.ui_scale_for_edid(None, _receiver_edid("DON", b"AVR-X1700H")) == 1.5   # Denon
+    assert screensize.ui_scale_for_edid(None, _receiver_edid("ABC", b"DENON-AVR")) == 1.5    # by name
+    assert screensize.ui_scale_for_edid(None, _receiver_edid("SAM", b"SAMSUNG")) == 1.0      # no size, a TV maker: 100%
+    assert screensize.ui_scale_for_edid(None, None) == 1.0
+    assert "AV receiver -> TV" in screensize.describe_screen(None, "EDID", 1.5, _receiver_edid())
+
+
+def test_a_receiver_name_never_makes_a_monitor_with_a_size_big():
+    # Only an unknown size looks at the maker/name: a 24" screen that reports its size stays 100%.
+    assert screensize.ui_scale_for_edid((527, 296), _receiver_edid("YMH", b"YAMAHA")) == 1.0
+    assert screensize.ui_scale_for_edid((1330, 750), _receiver_edid("SAM", b"SAMSUNG")) == 1.5   # a 60" TV
+    assert screensize.ui_scale_for_edid((160, 90), None) == 1.5                                   # shape only

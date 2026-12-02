@@ -31,6 +31,43 @@ def ui_scale_for_screen(width_mm, height_mm):
     return TV_UI_SCALE
 
 
+# 8.6.2: AV receivers that show their own EDID (no size, their own name) instead of the TV's. Used ONLY when
+# the size is unknown, so a monitor that reports its size is never made big by a name.
+RECEIVER_MAKERS = {"YMH": "Yamaha", "DON": "Denon", "MJI": "Marantz", "ONK": "Onkyo", "PIO": "Pioneer"}
+RECEIVER_NAME_WORDS = ("YAMAHA", "DENON", "MARANTZ", "ONKYO", "PIONEER", "INTEGRA", "HARMAN", "ARCAM", "ANTHEM",
+                       "AVR", "RECEIVER", "BDHT", "HTIB", "STR-", "RX-V")
+
+
+def edid_maker(edid):
+    """The three-letter maker code in an EDID (SAM = Samsung, YMH = Yamaha), or ""."""
+    try:
+        if bytes(edid[:8]) != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+            return ""
+        v = (edid[8] << 8) | edid[9]
+        letters = [((v >> 10) & 31), ((v >> 5) & 31), (v & 31)]
+        return "".join(chr(c + 64) for c in letters) if all(1 <= c <= 26 for c in letters) else ""
+    except (TypeError, IndexError):
+        return ""
+
+
+def is_av_receiver(edid):
+    """True when the EDID is an AV receiver's own (maker code or name), not the TV's behind it."""
+    if not edid:
+        return False
+    if edid_maker(edid) in RECEIVER_MAKERS:
+        return True
+    name = edid_name(edid).upper()
+    return any(word in name for word in RECEIVER_NAME_WORDS)
+
+
+def ui_scale_for_edid(size, edid=None):
+    """The Automatic size from what the screen reports: its size when there is one (ui_scale_for_screen);
+    with no size, 150% only for an AV receiver's own EDID (the TV is behind it), else 100%."""
+    if size and (is_shape_only_size(*size) or screen_diagonal_inches(*size) is not None):
+        return ui_scale_for_screen(*size)
+    return TV_UI_SCALE if is_av_receiver(edid) else 1.0
+
+
 def edid_size_mm(edid):
     """(width, height) in mm from an EDID block: the first detailed timing (mm) when it has a size,
     else the basic size in cm (bytes 21-22). None when the block is not EDID or has no size."""
@@ -50,11 +87,11 @@ def edid_size_mm(edid):
 
 
 def linux_screen_info(drm="/sys/class/drm"):
-    """(size in mm or None, where it came from) for the one connected screen."""
+    """(size in mm or None, where it came from, EDID bytes or None) for the one connected screen."""
     try:
         names = sorted(os.listdir(drm))
     except OSError:
-        return None, "no screen list (/sys/class/drm)"
+        return None, "no screen list (/sys/class/drm)", None
     found = []
     for name in names:
         if "-" not in name:                               # card0 itself, not an output like card0-HDMI-A-1
@@ -66,13 +103,13 @@ def linux_screen_info(drm="/sys/class/drm"):
                     continue
             with open(os.path.join(path, "edid"), "rb") as f:
                 edid = f.read(512)
-            found.append((edid_size_mm(edid), f"EDID of {name.split('-', 1)[1]}", edid_name(edid)))
+            found.append((edid_size_mm(edid), f"EDID of {name.split('-', 1)[1]}", edid_name(edid), edid))
         except OSError:
             continue
     if len(found) != 1:
-        return None, f"{len(found)} screens connected: not known which one ALMP opens on"
-    size, source, name = found[0]
-    return size, source + (f' ("{name}")' if name else "")
+        return None, f"{len(found)} screens connected: not known which one ALMP opens on", None
+    size, source, name, edid = found[0]
+    return size, source + (f' ("{name}")' if name else ""), edid
 
 
 def linux_screen_mm(drm="/sys/class/drm"):
@@ -106,8 +143,21 @@ def _windows_registry_edid(device_id):
     return bytes(value)
 
 
+def _windows_registry_edid_override(device_id):
+    """An EDID override written by a tool such as CRU (Custom Resolution Utility): Device Parameters\\EDID_OVERRIDE,
+    value "0" = the first block. Used only when the screen's own EDID has no size."""
+    import winreg
+    parts = device_id.split("#")
+    if len(parts) < 3:
+        return None
+    key = rf"SYSTEM\CurrentControlSet\Enum\DISPLAY\{parts[1]}\{parts[2]}\Device Parameters\EDID_OVERRIDE"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+        value, _kind = winreg.QueryValueEx(k, "0")
+    return bytes(value)
+
+
 def windows_screen_info():
-    """(size in mm or None, where it came from) for the primary monitor, where ALMP's window opens.
+    """(size in mm or None, where it came from, EDID bytes or None) for the primary monitor, where ALMP opens.
     8.6.2: the monitor's own EDID first (registry), as on Linux. Windows' GetDeviceCaps HORZSIZE / VERTSIZE
     is only the fallback: when the EDID has no believable size (a TV that reports only its shape),
     Windows makes one up from the resolution at 96 DPI (1920 px -> 508 mm, a "23-inch monitor")."""
@@ -139,7 +189,7 @@ def windows_screen_info():
         info = MONITORINFOEXW()
         info.cbSize = ctypes.sizeof(info)
         if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            return None, "main monitor not found"
+            return None, "main monitor not found", None
         dev = DISPLAY_DEVICEW()
         dev.cb = ctypes.sizeof(dev)
         if user32.EnumDisplayDevicesW(info.szDevice, 0, ctypes.byref(dev), 1):   # EDD_GET_DEVICE_INTERFACE_NAME
@@ -149,17 +199,25 @@ def windows_screen_info():
                 edid = None
             if edid:
                 name = edid_name(edid) or dev.DeviceString
-                return edid_size_mm(edid), f'EDID of the main monitor ("{name}")'
+                size = edid_size_mm(edid)
+                if size is None:
+                    try:
+                        override = _windows_registry_edid_override(dev.DeviceID)
+                    except OSError:
+                        override = None
+                    if override and edid_size_mm(override):
+                        return edid_size_mm(override), f'EDID override of the main monitor ("{name}")', override
+                return size, f'EDID of the main monitor ("{name}")', edid
         hdc = gdi32.CreateDCW(info.szDevice, info.szDevice, None, None)
         if not hdc:
-            return None, "no EDID, no size from Windows"
+            return None, "no EDID, no size from Windows", None
         try:
             size = gdi32.GetDeviceCaps(hdc, 4), gdi32.GetDeviceCaps(hdc, 6)   # HORZSIZE, VERTSIZE
         finally:
             gdi32.DeleteDC(hdc)
-        return size, "Windows' size for the main monitor (no EDID found)"
+        return size, "Windows' size for the main monitor (no EDID found)", None
     except Exception as e:          # noqa: BLE001 - never stop ALMP from starting
-        return None, f"could not read the screen size ({type(e).__name__})"
+        return None, f"could not read the screen size ({type(e).__name__})", None
 
 
 def windows_screen_mm():
@@ -167,22 +225,26 @@ def windows_screen_mm():
 
 
 def screen_info(platform=None):
-    """(size in mm or None, where it came from)."""
+    """(size in mm or None, where it came from, EDID bytes or None)."""
     platform = sys.platform if platform is None else platform
     if platform == "win32":
         return windows_screen_info()
     if platform.startswith("linux"):
         return linux_screen_info()
-    return None, "not read on this system"
+    return None, "not read on this system", None
 
 
 def screen_mm(platform=None):
     return screen_info(platform)[0]
 
 
-def describe_screen(size, source, scale):
+def describe_screen(size, source, scale, edid=None):
     """One plain line for About and the log: what ALMP saw and what "Automatic" decided."""
-    if not size:
+    receiver = is_av_receiver(edid) and not (size and (is_shape_only_size(*size)
+                                                        or screen_diagonal_inches(*size) is not None))
+    if receiver:
+        what = (f"{size[0]} x {size[1]} mm (not believable)" if size else "no size") + " = an AV receiver -> TV"
+    elif not size:
         what = "no size"
     else:
         w, h = size
@@ -201,10 +263,10 @@ def describe_screen(size, source, scale):
 def automatic_ui_scale():
     """The size "Automatic" means on this PC now (read once per run, so Settings shows what Qt got)."""
     if "scale" not in _cache:
-        size, source = screen_info()
+        size, source, edid = screen_info()
         _cache["mm"] = size
-        _cache["scale"] = ui_scale_for_screen(*size) if size else 1.0
-        _cache["report"] = describe_screen(size, source, _cache["scale"])
+        _cache["scale"] = ui_scale_for_edid(size, edid)
+        _cache["report"] = describe_screen(size, source, _cache["scale"], edid)
     return _cache["scale"]
 
 
