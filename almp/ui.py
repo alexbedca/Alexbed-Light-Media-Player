@@ -201,6 +201,12 @@ class _Bridge(QObject):
     sorted_ready = pyqtSignal(object, int, str)
 
 
+def layout_first_fullscreen(platform=None):
+    """8.6.1: change the layout before the window state when fullscreen starts or ends (Windows only;
+    see MediaWindow._toggle_fullscreen for why Linux keeps the 8.6.0 order)."""
+    return (sys.platform if platform is None else platform) == "win32"
+
+
 class MediaWindow(QMainWindow):
     def __init__(self, running_scale=1.0):
         super().__init__()
@@ -3584,35 +3590,42 @@ class MediaWindow(QMainWindow):
             self.media_controls.set_status("playing" if playing else ("paused" if self.current_path else "stopped"))
 
     def _toggle_fullscreen(self):
+        # 8.6.1 (Windows): change the layout first and the window state once, in both directions. Before,
+        # leaving showed the TV-size bar across the whole width and the playlist pushed aside, and entering
+        # showed the normal layout blown up to the whole screen, each for a moment (seen on a TV PC).
+        # Linux keeps the 8.6.0 order: on GNOME Wayland the new order made the window come back one title
+        # bar (37 px) shorter and lower every time fullscreen ended (5 of 5; 8.6.0 0 of 11).
+        one_step = layout_first_fullscreen()
         if self._is_fullscreen:
-            # 8.6.1: put the layout back first (bar and playlist out of the overlay, the TV-size bar back
-            # to normal size), while the window is still fullscreen, then change the window once. Before,
-            # the normal window showed a double-size bar across the whole width and the playlist pushed
-            # aside for 50-60 ms with 100,000 items (longer on slower PCs): a visible jump.
-            self._is_fullscreen = False
-            self.setUpdatesEnabled(False)
-            try:
-                self._exit_fullscreen_ui()
-                self.fullscreen_title_label.hide()
-                self.main_layout.setContentsMargins(0, 0, 0, 0)
-                self._apply_tv_mode()
-            finally:
-                self.setUpdatesEnabled(True)
+            if one_step:
+                self._is_fullscreen = False
+                self.setUpdatesEnabled(False)
+                try:
+                    self._exit_fullscreen_ui()
+                    self.fullscreen_title_label.hide()
+                    self.main_layout.setContentsMargins(0, 0, 0, 0)
+                    self._apply_tv_mode()
+                finally:
+                    self.setUpdatesEnabled(True)
             # One state change only: showNormal() straight followed by showMaximized() could leave
             # the window without its title bar on Windows.
             if self._pre_fs_maximized:
                 self.showMaximized()
             else:
                 self.showNormal()
+            if not one_step:
+                self._is_fullscreen = False
+                self._exit_fullscreen_ui()
             if not self._pre_fs_maximized:
                 if self._pre_fs_geometry is not None:
                     self.setGeometry(self._pre_fs_geometry)
                 else:
                     self._size_to_screen()
-            # Lay out at the new size and choose the bar's one-/two-row form now, not one event later.
-            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
-            self._update_bar_mode()
-            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+            if one_step:
+                # Lay out at the new size and choose the bar's one-/two-row form now, not one event later.
+                QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+                self._update_bar_mode()
+                QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
             QTimer.singleShot(250, self._check_window_frame)
             self._show_cursor()
             self.hide_timer.stop()
@@ -3621,17 +3634,19 @@ class MediaWindow(QMainWindow):
         else:
             self._pre_fs_maximized = self.isMaximized()
             self._pre_fs_geometry = None if self.isMaximized() else self.geometry()
-            # 8.6.1: the same order as when leaving: the fullscreen arrangement (bar and playlist as hidden
-            # overlays, TV size) first, then the window state. Before, the first fullscreen picture was the
-            # normal layout blown up to the whole screen, with the playlist panel on the right.
-            self._is_fullscreen = True
-            self.setUpdatesEnabled(False)
-            try:
+            if one_step:
+                self._is_fullscreen = True
+                self.setUpdatesEnabled(False)
+                try:
+                    self._enter_fullscreen_ui()
+                    self._apply_tv_mode()
+                finally:
+                    self.setUpdatesEnabled(True)
+                self.showFullScreen()
+            else:
+                self.showFullScreen()
+                self._is_fullscreen = True
                 self._enter_fullscreen_ui()
-                self._apply_tv_mode()
-            finally:
-                self.setUpdatesEnabled(True)
-            self.showFullScreen()
             self._fs_drawer_wanted = False
             if self.current_path:
                 self._set_fs_title(Path(self.current_path).name)

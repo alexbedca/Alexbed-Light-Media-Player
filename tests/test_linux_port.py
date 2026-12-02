@@ -1175,3 +1175,44 @@ def test_a_file_that_never_started_is_opened_again_with_shared_sound(win, monkey
     win._check_exclusive_output(never_started=True)
     assert win._audio_fallback_stage == 2 and win.player.props["audio-exclusive"] == "no"   # straight to shared
     assert played == [0] and ("ao-reload",) not in win.player.commands                     # re-opened
+
+
+def test_fullscreen_layout_first_only_on_windows():
+    # 8.6.1: Windows changes the layout before the window state (no jump on a TV PC). Linux keeps the 8.6.0
+    # order: on GNOME Wayland the new order made the window come back 37 px shorter every time.
+    from almp.ui import layout_first_fullscreen
+    assert layout_first_fullscreen("win32") is True
+    assert layout_first_fullscreen("linux") is False
+
+
+def test_linux_fullscreen_keeps_the_860_order(monkeypatch):
+    # The window state changes first, then the layout, exactly as in 8.6.0 (checked by call order).
+    import types
+
+    from almp import ui
+    calls = []
+    fake = types.SimpleNamespace(
+        _is_fullscreen=False, _pre_fs_maximized=False, _pre_fs_geometry=None, current_path=None,
+        isMaximized=lambda: False, geometry=lambda: "geo",
+        showFullScreen=lambda: calls.append("showFullScreen"), showNormal=lambda: calls.append("showNormal"),
+        showMaximized=lambda: calls.append("showMaximized"),
+        _enter_fullscreen_ui=lambda: calls.append("enter_ui"), _exit_fullscreen_ui=lambda: calls.append("exit_ui"),
+        setUpdatesEnabled=lambda on: calls.append(f"updates {on}"), setGeometry=lambda g: calls.append("setGeometry"),
+        _size_to_screen=lambda: None, _apply_tv_mode=lambda: calls.append("tv"), _update_bar_mode=lambda: None,
+        _show_cursor=lambda: None, _hide_cursor=lambda: None, _update_fs_button=lambda: None,
+        _set_fs_title=lambda n: None, _layout_overlay=lambda: None, _check_window_frame=lambda: None,
+        hide_timer=types.SimpleNamespace(stop=lambda: None, start=lambda: None),
+        _fs_cursor_timer=types.SimpleNamespace(start=lambda: None),
+        fullscreen_title_label=types.SimpleNamespace(hide=lambda: None),
+        main_layout=types.SimpleNamespace(setContentsMargins=lambda *a: None),
+        welcome_widget=types.SimpleNamespace(isVisible=lambda: True),
+        video=types.SimpleNamespace(setFocus=lambda: None))
+    monkeypatch.setattr(ui, "layout_first_fullscreen", lambda platform=None: False)
+    monkeypatch.setattr(ui.QTimer, "singleShot", staticmethod(lambda *a: None))
+    ui.MediaWindow._toggle_fullscreen(fake)
+    assert calls[:2] == ["showFullScreen", "enter_ui"] and fake._is_fullscreen
+    calls.clear()
+    fake._pre_fs_geometry = "geo"
+    ui.MediaWindow._toggle_fullscreen(fake)
+    assert calls[:3] == ["showNormal", "exit_ui", "setGeometry"] and not fake._is_fullscreen
+    assert not any(c.startswith("updates") for c in calls)

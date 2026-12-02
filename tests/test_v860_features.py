@@ -443,6 +443,8 @@ def test_a_cue_naming_album_wav_finds_album_flac(tmp_path):
 def test_leaving_fullscreen_shows_the_normal_layout_at_once(win, monkeypatch, qapp):  # noqa: F811
     # Before 8.6.1 the normal window first showed the TV-size bar (2x) across the whole width and the
     # playlist pushed aside, and only fixed that a moment later: a visible jump on a TV with a long list.
+    from almp import ui
+    monkeypatch.setattr(ui, "layout_first_fullscreen", lambda platform=None: True)   # the Windows order
     _video(win, monkeypatch)
     win.settings["large_buttons"] = "always"
     win.set_playlist_panel(True)
