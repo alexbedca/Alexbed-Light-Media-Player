@@ -21,6 +21,8 @@ and no accounts, ads or tracking.
 
 **New in 8.6.2:** on a TV the whole app is bigger from the start (*Interface size: Automatic*, the new default): playlist, buttons, text and Settings at 150%, not only in fullscreen. Monitors and laptops look as before. See the [release notes](docs/release-notes/v8.6.2.md).
 
+![ALMP 8.6.2 playing a video, with the playlist](images/screenshot-v8.6.2-window.png)
+
 **New in 8.6.1:** leaving fullscreen no longer jumps (the TV-size bar and a long playlist showed in the wrong place for a moment). See the [release notes](docs/release-notes/v8.6.1.md).
 
 **New in 8.6.0:** brightness / contrast / gamma, frame by frame (`.` and `,`), audio
