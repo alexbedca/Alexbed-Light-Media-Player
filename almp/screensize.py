@@ -72,6 +72,36 @@ def is_av_receiver(edid):
     return any(re.match(pattern, name) for pattern in RECEIVER_MODEL_PATTERNS)
 
 
+def pick_edid(base, override):
+    """Which EDID decides, in the order Alexander and Windows use (8.6.2):
+    1. an AV receiver's EDID (base or override): a TV is behind it, whatever size it sends;
+    2. an override (CRU's EDID_OVERRIDE) with a believable size: that is what Windows uses, set on purpose;
+    3. the screen's own EDID;  then (in windows_screen_info) Windows' figure, unless it is made up.
+    Returns (label, edid) or None."""
+    for which, edid in (("EDID override", override), ("EDID", base)):
+        if edid and is_av_receiver(edid):
+            return which, edid
+    if override:
+        size = edid_size_mm(override)
+        if size and (is_shape_only_size(*size) or screen_diagonal_inches(*size) is not None):
+            return "EDID override", override
+    if base:
+        return "EDID", base
+    if override:
+        return "EDID override", override
+    return None
+
+
+def is_made_up_windows_size(size_mm, size_px, dpi=96.0):
+    """True when Windows' size is only the resolution at 96 DPI (1920 px -> 508 mm), which it makes up when the
+    EDID has no believable size. Within 2 mm."""
+    try:
+        (w, h), (pw, ph) = size_mm, size_px
+        return abs(w - pw * 25.4 / dpi) <= 2 and abs(h - ph * 25.4 / dpi) <= 2
+    except (TypeError, ValueError):
+        return False
+
+
 def ui_scale_for_edid(size, edid=None):
     """The Automatic size from what the screen reports. An AV receiver's EDID (maker code or name) means a TV
     is behind it, WHATEVER size it reports: a receiver has no screen, and the offline PC's Yamaha RX-V379 sends
@@ -230,23 +260,19 @@ def windows_screen_info():
                     break
         if device_id:
             try:
-                edid = _windows_registry_edid(device_id)
+                base = _windows_registry_edid(device_id)
             except OSError:
-                edid = None
-            if edid:
-                model = device_id.split("#")[1] if device_id.count("#") >= 2 else ""
-                label = f'EDID {model} ("{edid_name(edid) or device_text}")'.replace('EDID  ', 'EDID ')
-                size = edid_size_mm(edid)
-                if size is None and not is_av_receiver(edid):
-                    # A tool such as CRU may keep an edited copy with a size. Never for a receiver's own EDID:
-                    # with no size it already means "a TV is behind it".
-                    try:
-                        override = _windows_registry_edid_override(device_id)
-                    except OSError:
-                        override = None
-                    if override and edid_size_mm(override):
-                        return edid_size_mm(override), f"{label}, edited copy (EDID override)", override
-                return size, label, edid
+                base = None
+            try:
+                override = _windows_registry_edid_override(device_id)
+            except OSError:
+                override = None
+            model = device_id.split("#")[1] if device_id.count("#") >= 2 else ""
+            choice = pick_edid(base, override)
+            if choice:
+                which, edid = choice
+                label = f'{which} {model} ("{edid_name(edid) or device_text}")'
+                return edid_size_mm(edid), label, edid
         hdc = gdi32.CreateDCW(info.szDevice, info.szDevice, None, None)
         if not hdc:
             return None, "no EDID, no size from Windows", None
@@ -254,6 +280,9 @@ def windows_screen_info():
             size = gdi32.GetDeviceCaps(hdc, 4), gdi32.GetDeviceCaps(hdc, 6)   # HORZSIZE, VERTSIZE
         finally:
             gdi32.DeleteDC(hdc)
+        px = (info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top)
+        if is_made_up_windows_size(size, px):
+            return None, f"no EDID; Windows' {size[0]} x {size[1]} mm is only made up from the resolution", None
         return size, "Windows' size for the main monitor (no EDID found)", None
     except Exception as e:          # noqa: BLE001 - never stop ALMP from starting
         return None, f"could not read the screen size ({type(e).__name__})", None

@@ -232,3 +232,89 @@ def test_settings_window_saves_automatic_and_numbers(win, monkeypatch):  # noqa:
     dlg = win.show_settings()
     assert dlg.scale.currentText() == "Automatic (bigger on a TV)"
     dlg.close()
+
+
+# ------------------------------------------------------------------ the offline PC: Yamaha RX-V379 in SAM03EA
+
+def _yamaha_in_samsung_key():
+    # Real values from the About line: registry SAM03EA, name "RX-V379", size 480 x 270 mm (22", made up).
+    e = bytearray(_receiver_edid("SAM", b"RX-V379", cm=(48, 27)))
+    e[54], e[55] = 0x02, 0x3A
+    e[66], e[67], e[68] = 480 & 0xFF, 270 & 0xFF, ((480 >> 8) << 4) | (270 >> 8)
+    return bytes(e)
+
+
+def test_offline_pc_yamaha_name_with_a_made_up_size_is_a_tv():
+    e = _yamaha_in_samsung_key()
+    assert screensize.edid_maker(e) == "SAM" and screensize.edid_size_mm(e) == (480, 270)
+    assert screensize.ui_scale_for_edid((480, 270), e) == 1.5            # was 100% in the 3c0ecf7 test build
+    assert screensize.is_tv((480, 270), e) is True
+    line = screensize.describe_screen((480, 270), 'EDID SAM03EA ("RX-V379")', 1.5, e)
+    assert "480 x 270 mm ignored" in line and 'AV receiver ("RX-V379")' in line and "= 150%" in line
+
+
+def test_receiver_model_names():
+    for name in (b"RX-V379", b"RX-A2080", b"AVR-X1700H", b"SR6015", b"NR1711", b"TX-NR686", b"VSX-934",
+                 b"STR-DH790"):
+        assert screensize.is_av_receiver(_receiver_edid("ABC", name)), name
+    for name in (b"LF24T450F", b"SAMSUNG", b"DELL U2419H", b"LG ULTRAGEAR", b"VS247", b"SR"):
+        assert not screensize.is_av_receiver(_receiver_edid("ABC", name)), name
+    assert screensize.ui_scale_for_edid((527, 296), _receiver_edid("SAM", b"LF24T450F")) == 1.0
+    assert screensize.is_tv((527, 296), _receiver_edid("SAM", b"LF24T450F")) is False
+    assert screensize.is_tv(None, None) is None
+
+
+@qt
+def test_fullscreen_uses_almps_own_tv_decision_on_the_main_screen(win, monkeypatch):  # noqa: F811
+    from PyQt6.QtCore import QSize
+    screen = win.screen()
+    monkeypatch.setattr(type(screen), "physicalSize", lambda self: QSize(480, 270))   # what Windows/Qt said
+    monkeypatch.setattr(screensize, "_cache", {"scale": 1.5, "is_tv": True, "report": "x"})
+    monkeypatch.setattr("almp.ui.QGuiApplication.primaryScreen", staticmethod(lambda: screen))
+    win.settings["large_buttons"] = "auto"
+    win._is_fullscreen = True
+    win._apply_tv_mode()
+    assert win._fs_scale > 1.0                       # big, although Qt's size said "22-inch monitor"
+    monkeypatch.setattr(screensize, "_cache", {"scale": 1.0, "is_tv": False, "report": "x"})
+    win._apply_tv_mode()
+    assert win._fs_scale == 1.0
+    win._is_fullscreen = False
+    win._apply_tv_mode()
+
+
+# ------------------------------------------------------------------ order: receiver, CRU override, EDID, Windows
+
+def _sized_edid(name, mm, maker="SAM"):
+    e = bytearray(_receiver_edid(maker, name, cm=(mm[0] // 10, mm[1] // 10)))
+    e[54], e[55] = 0x02, 0x3A
+    e[66], e[67], e[68] = mm[0] & 0xFF, mm[1] & 0xFF, ((mm[0] >> 8) << 4) | (mm[1] >> 8)
+    return bytes(e)
+
+
+def test_pick_edid_order():
+    receiver = _yamaha_in_samsung_key()                                  # base: RX-V379, 480 x 270
+    cru = _sized_edid(b"SAMSUNG", (1280, 720))                            # Alexander's CRU edit: 58"
+    plain = _sized_edid(b"LF24T450F", (527, 296))
+    assert screensize.pick_edid(receiver, cru) == ("EDID", receiver)     # a receiver always wins -> TV
+    assert screensize.pick_edid(plain, cru) == ("EDID override", cru)    # a believable override comes first
+    assert screensize.pick_edid(plain, _sized_edid(b"X", (0, 0))) == ("EDID", plain)   # no size in it: base
+    assert screensize.pick_edid(plain, None) == ("EDID", plain)
+    assert screensize.pick_edid(None, None) is None
+    which, e = screensize.pick_edid(plain, cru)
+    assert screensize.ui_scale_for_edid(screensize.edid_size_mm(e), e) == 1.5   # 58" -> TV
+
+
+def test_windows_made_up_size_is_recognised():
+    assert screensize.is_made_up_windows_size((508, 286), (1920, 1080))
+    assert screensize.is_made_up_windows_size((677, 381), (2560, 1440))
+    assert not screensize.is_made_up_windows_size((527, 296), (1920, 1080))     # a real 24" monitor
+    assert not screensize.is_made_up_windows_size(None, (1920, 1080))
+
+
+@qt
+def test_apply_now_is_always_clickable(win, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(screensize, "_cache", {"scale": 1.0, "report": "x", "is_tv": False})
+    dlg = win.show_settings()
+    dlg._scale_changed(0, save=False)                                     # Automatic, same size as running
+    assert dlg.apply_scale.isEnabled()
+    dlg.close()

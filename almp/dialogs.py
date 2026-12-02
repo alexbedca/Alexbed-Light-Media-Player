@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import (
 from . import APP_TITLE, __version__
 from .logsetup import log
 from .paths import data_dir_is_portable, get_log_dir, get_resource_path, get_settings_dir
-from .screensize import resolve_ui_scale, screen_report
+from .screensize import screen_report
 from .settings import (
     ENHANCE_CHOICES,
     LARGE_BUTTON_CHOICES,
@@ -679,8 +679,9 @@ class SettingsDialog(QDialog):
         if 0 <= index < len(SCALE_CHOICES):
             if save:
                 self.win.save_ui_scale(SCALE_CHOICES[index][1])
-            wanted = resolve_ui_scale(SCALE_CHOICES[index][1])
-            self.apply_scale.setEnabled(abs(wanted - self.win.running_scale) > 0.01)
+            # 8.6.2: always clickable. A restart also checks the screen again (Automatic), and a grey button
+            # read as "it does not work" (Alexander).
+            self.apply_scale.setEnabled(True)
 
     def _apply_scale_now(self):
         self.accept()
