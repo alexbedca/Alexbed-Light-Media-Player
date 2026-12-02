@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import (
 from . import APP_TITLE, __version__
 from .logsetup import log
 from .paths import data_dir_is_portable, get_log_dir, get_resource_path, get_settings_dir
-from .screensize import resolve_ui_scale
+from .screensize import resolve_ui_scale, screen_report
 from .settings import (
     ENHANCE_CHOICES,
     LARGE_BUTTON_CHOICES,
@@ -241,7 +241,8 @@ class AboutDialog(QDialog):
             f"ALMP {__version__}\n"
             f"Python {platform.python_version()}, Qt {QT_VERSION_STR}, PyQt {PYQT_VERSION_STR}\n"
             + (engine_info + "\n" if engine_info else "")
-            + f"System: {platform.platform()}\n")
+            + f"System: {platform.platform()}\n"
+            + screen_report() + "\n")
         body = QLabel(
             "Free software by Alexander Bediako, licensed under the GNU General Public License, "
             "version 3 or (at your option) any later version (GPL-3.0-or-later). It comes with "

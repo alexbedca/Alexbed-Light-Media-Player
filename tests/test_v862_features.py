@@ -74,11 +74,11 @@ def test_automatic_is_the_default_and_a_users_choice_wins(monkeypatch):
 def test_automatic_ui_scale_reads_the_screen_once(monkeypatch):
     calls = []
     monkeypatch.setattr(screensize, "_cache", {})
-    monkeypatch.setattr(screensize, "screen_mm", lambda platform=None: calls.append(1) or (1209, 680))
+    monkeypatch.setattr(screensize, "screen_info", lambda platform=None: (calls.append(1) or (1209, 680), "test"))
     assert screensize.automatic_ui_scale() == 1.5
     assert screensize.automatic_ui_scale() == 1.5 and len(calls) == 1
     monkeypatch.setattr(screensize, "_cache", {})
-    monkeypatch.setattr(screensize, "screen_mm", lambda platform=None: None)
+    monkeypatch.setattr(screensize, "screen_info", lambda platform=None: (None, "test"))
     assert screensize.automatic_ui_scale() == 1.0                   # unknown: normal size
 
 
@@ -103,3 +103,21 @@ def test_media_pc_lg_home_theater_edid_counts_as_a_tv(tmp_path):
                           ("card1-VGA-1", "disconnected", b"")])
     size = screensize.linux_screen_mm(drm)
     assert size == (160, 90) and screensize.ui_scale_for_screen(*size) == 1.5
+
+
+def test_describe_screen_says_what_was_decided():
+    d = screensize.describe_screen
+    assert d((527, 296), "EDID", 1.0) == ('Screen: 527 x 296 mm = 24" -> monitor; from EDID. '
+                                          'Interface size Automatic = 100%.')
+    assert "only the shape" in d((160, 90), "EDID", 1.5) and "-> TV" in d((160, 90), "EDID", 1.5)
+    assert "= 150%" in d((160, 90), "EDID", 1.5)
+    assert '55" -> TV' in d((1209, 680), "EDID", 1.5)
+    assert "ultrawide" in d((800, 335), "x", 1.0)
+    assert "no size" in d(None, "x", 1.0) and "not believable" in d((5000, 3000), "x", 1.0)
+
+
+def test_edid_name():
+    e = bytearray(_edid())
+    e[72:90] = bytes([0, 0, 0, 0xFC, 0]) + b"SAMSUNG\n     "
+    assert screensize.edid_name(bytes(e)) == "SAMSUNG"
+    assert screensize.edid_name(_edid()) == ""

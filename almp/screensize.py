@@ -49,12 +49,12 @@ def edid_size_mm(edid):
     return None
 
 
-def linux_screen_mm(drm="/sys/class/drm"):
-    """The size of the one connected screen, or None (no screen, several screens, no EDID)."""
+def linux_screen_info(drm="/sys/class/drm"):
+    """(size in mm or None, where it came from) for the one connected screen."""
     try:
         names = sorted(os.listdir(drm))
     except OSError:
-        return None
+        return None, "no screen list (/sys/class/drm)"
     found = []
     for name in names:
         if "-" not in name:                               # card0 itself, not an output like card0-HDMI-A-1
@@ -65,28 +65,72 @@ def linux_screen_mm(drm="/sys/class/drm"):
                 if f.read().strip() != "connected":
                     continue
             with open(os.path.join(path, "edid"), "rb") as f:
-                found.append(edid_size_mm(f.read(512)))
+                edid = f.read(512)
+            found.append((edid_size_mm(edid), f"EDID of {name.split('-', 1)[1]}", edid_name(edid)))
         except OSError:
             continue
     if len(found) != 1:
-        return None                                       # which one ALMP opens on is not known
-    return found[0]
+        return None, f"{len(found)} screens connected: not known which one ALMP opens on"
+    size, source, name = found[0]
+    return size, source + (f' ("{name}")' if name else "")
 
 
-def windows_screen_mm():
-    """The primary monitor's size in mm (GetDeviceCaps HORZSIZE / VERTSIZE), or None."""
+def linux_screen_mm(drm="/sys/class/drm"):
+    """The size of the one connected screen, or None (no screen, several screens, no EDID)."""
+    return linux_screen_info(drm)[0]
+
+
+def edid_name(edid):
+    """The screen's name from its EDID (descriptor 0xFC), or "" (for the About window only)."""
+    try:
+        for k in range(4):
+            d = edid[54 + 18 * k:72 + 18 * k]
+            if d[:3] == b"\x00\x00\x00" and d[3] == 0xFC:
+                return bytes(d[5:18]).split(b"\n")[0].decode("ascii", "replace").strip()
+    except (TypeError, IndexError):
+        pass
+    return ""
+
+
+def _windows_registry_edid(device_id):
+    """The EDID bytes Windows keeps for a monitor. The device interface name looks like
+    "<prefix>#DISPLAY#SAM7094#5&52cce&0&UID4355#{guid}"; the EDID is in the registry under
+    HKLM SYSTEM/CurrentControlSet/Enum/DISPLAY/SAM7094/5&52cce&0&UID4355/Device Parameters."""
+    import winreg
+    parts = device_id.split("#")
+    if len(parts) < 3:
+        return None
+    key = rf"SYSTEM\CurrentControlSet\Enum\DISPLAY\{parts[1]}\{parts[2]}\Device Parameters"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+        value, _kind = winreg.QueryValueEx(k, "EDID")
+    return bytes(value)
+
+
+def windows_screen_info():
+    """(size in mm or None, where it came from) for the primary monitor, where ALMP's window opens.
+    8.6.2: the monitor's own EDID first (registry), as on Linux. Windows' GetDeviceCaps HORZSIZE / VERTSIZE
+    is only the fallback: when the EDID has no believable size (a TV that reports only its shape),
+    Windows makes one up from the resolution at 96 DPI (1920 px -> 508 mm, a "23-inch monitor")."""
     try:
         import ctypes
         from ctypes import wintypes
-        user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+        # Own copies: argtypes set here must not change the shared ctypes.windll functions other code uses.
+        user32, gdi32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
 
         class MONITORINFOEXW(ctypes.Structure):
             _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
                         ("dwFlags", wintypes.DWORD), ("szDevice", wintypes.WCHAR * 32)]
 
+        class DISPLAY_DEVICEW(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("DeviceName", wintypes.WCHAR * 32),
+                        ("DeviceString", wintypes.WCHAR * 128), ("StateFlags", wintypes.DWORD),
+                        ("DeviceID", wintypes.WCHAR * 128), ("DeviceKey", wintypes.WCHAR * 128)]
+
         user32.MonitorFromPoint.restype = wintypes.HMONITOR
         user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
         user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
+        user32.EnumDisplayDevicesW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                                               ctypes.POINTER(DISPLAY_DEVICEW), wintypes.DWORD]
         gdi32.CreateDCW.restype = wintypes.HDC
         gdi32.CreateDCW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
         gdi32.GetDeviceCaps.argtypes = [wintypes.HDC, ctypes.c_int]
@@ -95,34 +139,79 @@ def windows_screen_mm():
         info = MONITORINFOEXW()
         info.cbSize = ctypes.sizeof(info)
         if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            return None
+            return None, "main monitor not found"
+        dev = DISPLAY_DEVICEW()
+        dev.cb = ctypes.sizeof(dev)
+        if user32.EnumDisplayDevicesW(info.szDevice, 0, ctypes.byref(dev), 1):   # EDD_GET_DEVICE_INTERFACE_NAME
+            try:
+                edid = _windows_registry_edid(dev.DeviceID)
+            except OSError:
+                edid = None
+            if edid:
+                name = edid_name(edid) or dev.DeviceString
+                return edid_size_mm(edid), f'EDID of the main monitor ("{name}")'
         hdc = gdi32.CreateDCW(info.szDevice, info.szDevice, None, None)
         if not hdc:
-            return None
+            return None, "no EDID, no size from Windows"
         try:
-            return gdi32.GetDeviceCaps(hdc, 4), gdi32.GetDeviceCaps(hdc, 6)   # HORZSIZE, VERTSIZE
+            size = gdi32.GetDeviceCaps(hdc, 4), gdi32.GetDeviceCaps(hdc, 6)   # HORZSIZE, VERTSIZE
         finally:
             gdi32.DeleteDC(hdc)
-    except Exception:          # noqa: BLE001 - never stop ALMP from starting
-        return None
+        return size, "Windows' size for the main monitor (no EDID found)"
+    except Exception as e:          # noqa: BLE001 - never stop ALMP from starting
+        return None, f"could not read the screen size ({type(e).__name__})"
+
+
+def windows_screen_mm():
+    return windows_screen_info()[0]
+
+
+def screen_info(platform=None):
+    """(size in mm or None, where it came from)."""
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
+        return windows_screen_info()
+    if platform.startswith("linux"):
+        return linux_screen_info()
+    return None, "not read on this system"
 
 
 def screen_mm(platform=None):
-    platform = sys.platform if platform is None else platform
-    if platform == "win32":
-        return windows_screen_mm()
-    if platform.startswith("linux"):
-        return linux_screen_mm()
-    return None
+    return screen_info(platform)[0]
+
+
+def describe_screen(size, source, scale):
+    """One plain line for About and the log: what ALMP saw and what "Automatic" decided."""
+    if not size:
+        what = "no size"
+    else:
+        w, h = size
+        diag = screen_diagonal_inches(w, h)
+        if is_shape_only_size(w, h):
+            what = f"{w} x {h} mm = only the shape (TVs and AV receivers report this) -> TV"
+        elif diag is None:
+            what = f"{w} x {h} mm (not believable)"
+        elif is_ultrawide(w, h):
+            what = f'{w} x {h} mm = {diag:.0f}" ultrawide -> monitor'
+        else:
+            what = f'{w} x {h} mm = {diag:.0f}" -> ' + ("TV" if diag > TV_MONITOR_MAX_INCHES else "monitor")
+    return f"Screen: {what}; from {source}. Interface size Automatic = {round(scale * 100)}%."
 
 
 def automatic_ui_scale():
     """The size "Automatic" means on this PC now (read once per run, so Settings shows what Qt got)."""
     if "scale" not in _cache:
-        size = screen_mm()
+        size, source = screen_info()
         _cache["mm"] = size
         _cache["scale"] = ui_scale_for_screen(*size) if size else 1.0
+        _cache["report"] = describe_screen(size, source, _cache["scale"])
     return _cache["scale"]
+
+
+def screen_report():
+    """What the screen check saw and decided (About window, log)."""
+    automatic_ui_scale()
+    return _cache.get("report", "")
 
 
 def resolve_ui_scale(value):
