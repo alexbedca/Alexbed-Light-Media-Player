@@ -342,3 +342,82 @@ def chapter_marks(times, duration):
     if not duration or duration <= 0:
         return []
     return [t / duration for t in times if 0 < t < duration]
+
+
+# ------------------------------------------------------------------ 8.6.0: picture controls
+# mpv's video equalizer: each value runs from -100 to 100, 0 is the video as it is.
+# Done by the video output (a few extra multiply-adds per pixel), so no extra decoder and no lag.
+PICTURE_PROPERTIES = ("brightness", "contrast", "gamma")
+PICTURE_STEP = 5
+PICTURE_LIMIT = 100
+
+
+def picture_step(current, delta, step=PICTURE_STEP, limit=PICTURE_LIMIT):
+    """The next brightness/contrast/gamma value: one small step up (+1) or down (-1), kept in range."""
+    try:
+        current = int(round(float(current)))
+    except (TypeError, ValueError):
+        current = 0
+    return max(-limit, min(limit, current + int(delta) * step))
+
+
+def picture_text(values):
+    """Status-line text for the picture values, e.g. "Picture: brightness +10, gamma -5"."""
+    changed = [f"{name} {int(values.get(name, 0)):+d}" for name in PICTURE_PROPERTIES if values.get(name)]
+    return "Picture: " + (", ".join(changed) if changed else "as the video is (reset)")
+
+
+# ------------------------------------------------------------------ 8.6.0: audio and subtitle sync
+SYNC_PROPERTIES = {"audio": "audio-delay", "subtitle": "sub-delay"}
+SYNC_STEP = 0.1          # seconds
+SYNC_LIMIT = 60.0
+
+
+def sync_step(current, delta, step=SYNC_STEP, limit=SYNC_LIMIT):
+    """The next audio/subtitle delay in seconds: one 0.1 s step later (+1) or earlier (-1), rounded so
+    the steps never drift (0.1 + 0.2 stays 0.3)."""
+    try:
+        current = float(current)
+    except (TypeError, ValueError):
+        current = 0.0
+    value = round(current + int(delta) * step, 1)
+    value = max(-limit, min(limit, value))
+    return 0.0 if value == 0 else value
+
+
+def sync_text(kind, value):
+    """Status-line text, e.g. "Sound sync: +0.3 s (sound later)"."""
+    what = {"audio": ("Sound", "sound"), "subtitle": ("Subtitle", "subtitles")}[kind]
+    if not value:
+        return f"{what[0]} sync: 0.0 s (as in the file)"
+    return f"{what[0]} sync: {value:+.1f} s ({what[1]} {'later' if value > 0 else 'earlier'})"
+
+
+# ------------------------------------------------------------------ 8.6.0: subtitle files
+SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt", ".sub")
+SUBTITLE_FILTER = "Subtitles (*.srt *.ass *.ssa *.vtt *.sub)"
+
+
+def local_subtitle_file(path, isfile=None):
+    """True for a subtitle file on this PC or a network drive. Never a web address: mpv would download
+    it, and ALMP never connects to the internet."""
+    import os
+    isfile = os.path.isfile if isfile is None else isfile
+    if not path or not isinstance(path, str):
+        return False
+    low = path.strip().lower()
+    if "://" in low or low.startswith(("http:", "https:", "ftp:", "data:", "memory:")):
+        return False
+    return low.endswith(SUBTITLE_EXTENSIONS) and bool(isfile(path))
+
+
+# ------------------------------------------------------------------ 8.6.0: elapsed / remaining time
+TIME_DISPLAY_MODES = ("elapsed", "remaining")
+
+
+def time_text(position, duration, mode="elapsed"):
+    """The time label: "01:05 / 04:00" (elapsed) or "-02:55 / 04:00" (remaining)."""
+    if mode == "remaining":
+        left = max(0, int(duration or 0) - int(max(0, position or 0)))
+        return f"-{fmt_time(left)} / {fmt_time(duration)}"
+    return f"{fmt_time(position)} / {fmt_time(duration)}"

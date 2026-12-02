@@ -73,11 +73,14 @@ from .logic import (
     LOOP_QUICK_END_LIMIT,
     LOOP_QUICK_END_SECONDS,
     LOOP_TIPS,
+    PICTURE_PROPERTIES,
     REMOVE_PLAYED_LOOP_ALL_TIP,
     REMOVE_PLAYED_TIP,
     SLEEP_CLOSE,
     SLEEP_PAUSE,
     SPEED_CHOICES,
+    SUBTITLE_FILTER,
+    SYNC_PROPERTIES,
     MediaCommandFilter,
     ab_loop_next,
     add_to_queue,
@@ -88,16 +91,22 @@ from .logic import (
     decide_after_track_end,
     extend_sleep_ms,
     fmt_time,
+    local_subtitle_file,
     next_from_queue,
     next_loop_mode,
     parse_speed,
     pick_shuffle_index,
+    picture_step,
+    picture_text,
     remove_played_for_loop,
     remove_played_to_save,
     resume_start_for,
     sleep_fade_factor,
     sleep_minutes_left,
     speed_for_new_track,
+    sync_step,
+    sync_text,
+    time_text,
     tv_scale,
     update_resume_table,
 )
@@ -112,6 +121,7 @@ from .media import (
     file_ext,
     is_audio_path,
     screen_text,
+    source_file,
     write_playlist_file,
 )
 from .mpris import LinuxMediaControls
@@ -133,6 +143,8 @@ from .player import (
     audio_fallback_step,
     audio_format_text,
     audio_output_failed,
+    deband_value,
+    drop_watch_step,
     enhance_shaders,
     exclusive_audio_options,
     exclusive_devices,
@@ -147,7 +159,6 @@ from .player import (
     set_prop,
     start_mpv,
     subtitle_background_options,
-    too_many_dropped_frames,
     upscaling_properties,
     video_size_properties,
 )
@@ -262,6 +273,9 @@ class MediaWindow(QMainWindow):
         self._enhance_paused = False     # E key: off for now (this run only)
         self._enhance_blocked = False    # turned off because too many frames were dropped (this run)
         self._enhance_watch = None       # (position, dropped frames) when the sharpening started
+        self._deband_for = None          # 8.6.0: the video the Deband setting was applied to
+        self._deband_blocked = False     # turned off for this file because frames were dropped
+        self._deband_watch = None        # same rule as the sharpening watch
         self._fs_drawer_wanted = False
         self._panel_wanted = True        # playlist panel in the normal window (P / playlist button)
         self._panel_auto_hidden = False  # hidden because ALMP was opened with one file: comes back at 2+
@@ -304,6 +318,9 @@ class MediaWindow(QMainWindow):
         self._ab_a = self._ab_b = None
         self._chapters_for, self._chapter_times, self._duration_for_marks = None, [], 0
         self._fs_scale, self._base_icon_sizes = 1.0, None      # 8.5.0: TV-size fullscreen bar
+        # 8.6.0: brightness / contrast / gamma of the video that is playing (back to 0 for every new file)
+        self._picture = dict.fromkeys(PICTURE_PROPERTIES, 0)
+        self._sync = dict.fromkeys(SYNC_PROPERTIES, 0.0)       # 8.6.0: sound / subtitle delay, per file
 
         self.track_timer = QTimer(self)
         self.track_timer.setInterval(250)
@@ -500,6 +517,8 @@ class MediaWindow(QMainWindow):
         sc(Qt.Key.Key_L, self.cycle_loop_mode)
         sc(Qt.Key.Key_E, self.toggle_enhance)
         sc(Qt.Key.Key_B, self.toggle_ab_loop)
+        sc(Qt.Key.Key_Period, lambda: self.frame_step(1))       # 8.6.0: frame by frame
+        sc(Qt.Key.Key_Comma, lambda: self.frame_step(-1))
         sc(Qt.Key.Key_F1, self.show_help)
         sc(Qt.Key.Key_Escape, lambda: self._toggle_fullscreen() if self._is_fullscreen else None)
         app_ctx = Qt.ShortcutContext.ApplicationShortcut
@@ -709,7 +728,7 @@ class MediaWindow(QMainWindow):
             # The song's own title/artist/album tags when it has them (the file name otherwise).
             if getattr(self, "_mpris_info_path", None) != path:
                 self._mpris_info_path = path
-                self._mpris_info = (audio_tags(path) if audio else {}, self._mpris_art_url(path, audio))
+                self._mpris_info = (audio_tags(source_file(path)) if audio else {}, self._mpris_art_url(path, audio))
             tags, art_url = self._mpris_info
             mc.set_track(tags.get("title") or display_title(path), video=not audio, artist=tags.get("artist"),
                          art_url=art_url, album=tags.get("album"))
@@ -1090,6 +1109,56 @@ class MediaWindow(QMainWindow):
     def _apply_upscaling(self, level):
         for k, v in upscaling_properties(level, self._scaler_defaults).items():
             set_prop(self.player, k, v)
+        self._deband_for = None                  # the Deband setting is applied again on the next tick
+
+    def set_deband(self, on):
+        """Settings > Playback > Deband (8.6.0): smooths stripes in dark scenes and gradients. Off by default."""
+        self.settings["deband"] = bool(on)
+        update_settings(deband=bool(on))
+        self._deband_blocked = False
+        self._deband_for = None
+        used = self._update_deband()
+        if self.settings["upscaling"] == "high":
+            self._status('Deband is always on with "High quality" upscaling.')
+        else:
+            self._status("Deband is on (turns itself off for a video when frames drop)." if on
+                         else "Deband is off.")
+        return used
+
+    def _update_deband(self):
+        """Set mpv's deband for the video that is playing, once per file, and start the dropped-frame watch
+        when the Deband setting (not "High quality" upscaling) switched it on."""
+        path = self.current_path
+        if not self.player:
+            return None
+        value = deband_value(self.settings["deband"], self.settings["upscaling"], self._deband_blocked)
+        set_prop(self.player, "deband", value)
+        self._deband_for = path
+        self._deband_watch = None
+        if value and self.settings["upscaling"] != "high" and path and not is_audio_path(path):
+            try:
+                self._deband_watch = (float(self.player.time_pos or 0), int(self.player.frame_drop_count or 0),
+                                      False)
+            except Exception:          # noqa: BLE001
+                self._deband_watch = None
+        return value
+
+    def _check_deband_speed(self):
+        """Deband on and the graphics card drops frames: off for the rest of this file (the next file tries again)."""
+        try:
+            pos, drops, fps = self.player.time_pos, self.player.frame_drop_count, self.player.container_fps
+        except Exception:          # noqa: BLE001
+            return
+        if pos is None or drops is None:
+            return
+        self._deband_watch, result = drop_watch_step(self._deband_watch, pos, drops, fps)
+        if result and result[2]:
+            dropped, secs = result[0], result[1]
+            self._deband_blocked = True
+            set_prop(self.player, "deband", False)
+            log.warning("Deband turned off for this video: %d frames dropped in %.0f s", dropped, secs)
+            self._status(f"Deband turned off for this video: the graphics card could not keep up ({dropped} "
+                         "frames dropped).", announce=True)
 
     def user_shader_folder(self):
         """The "shaders" folder next to ALMP.exe (next to main.py when run from source)."""
@@ -1184,7 +1253,6 @@ class MediaWindow(QMainWindow):
         of playback, turn the sharpening off for the rest of this run. The count starts only after the
         first 1.5 s of playback: mpv prepares the shader then (about 3 s the first time, a one-off
         burst of dropped frames that is not a sign of a slow graphics card)."""
-        pos0, drops0, armed = self._enhance_watch
         try:
             pos = self.player.time_pos
             drops = self.player.frame_drop_count
@@ -1193,21 +1261,14 @@ class MediaWindow(QMainWindow):
             return
         if pos is None or drops is None:
             return
-        if pos < pos0 or pos - pos0 > 30:         # a seek: start counting again
-            self._enhance_watch = (float(pos), int(drops), armed)
+        self._enhance_watch, result = drop_watch_step(self._enhance_watch, pos, drops, fps)
+        if result is None:
             return
-        if not armed:
-            if pos - pos0 >= 1.5:
-                self._enhance_watch = (float(pos), int(drops), True)
-            return
-        if pos - pos0 < 6:
-            return
-        self._enhance_watch = None
-        dropped = int(drops) - drops0
-        if too_many_dropped_frames(dropped, pos - pos0, fps):
+        dropped, secs, too_many = result
+        if too_many:
             self._enhance_blocked = True
             self._set_shaders([])
-            log.warning("Picture sharpening turned off: %d frames dropped in %.0f s", dropped, pos - pos0)
+            log.warning("Picture sharpening turned off: %d frames dropped in %.0f s", dropped, secs)
             self._status(f"Picture sharpening turned off: the graphics card could not keep up ({dropped} "
                          "frames dropped). Press E to try again.", announce=True)
 
@@ -1379,6 +1440,10 @@ class MediaWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         et = event.type()
+        if (obj is getattr(self, "time_label", None) and et == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton):
+            self.toggle_time_display()
+            return True
         playlist = getattr(self, "playlist", None)
         search = getattr(self, "search_edit", None)
         if obj is getattr(self, "video", None) and et == QEvent.Type.Resize:
@@ -1480,7 +1545,7 @@ class MediaWindow(QMainWindow):
             sub_menu.addSeparator()
         else:
             add_choice(sub_menu, "Show subtitles", show, lambda: self.set_show_subtitles(not show))
-        sub_menu.addAction("Load subtitle file...", self.load_external_subtitle)
+        sub_menu.addAction("Load subtitle file...", lambda: self.load_external_subtitle())
         sub_menu.addAction("Subtitle size and box (Settings)...", self.show_settings)
 
     def show_context_menu(self, pos):
@@ -1503,6 +1568,92 @@ class MediaWindow(QMainWindow):
             act.setChecked(mode == self._video_size)
             act.triggered.connect(lambda checked=False, m=mode: self.set_video_size(m))
 
+    def _fill_picture_menu(self, menu):
+        """8.6.0: brightness, contrast and gamma in small steps, with Reset. Only for this file."""
+        names = {"brightness": ("Brighter", "Darker"), "contrast": ("More contrast", "Less contrast"),
+                 "gamma": ("Gamma up (lighter midtones)", "Gamma down (darker midtones)")}
+        for i, prop in enumerate(PICTURE_PROPERTIES):
+            if i:
+                menu.addSeparator()
+            up, down = names[prop]
+            value = self._picture.get(prop, 0)
+            now = f"  (now {value:+d})" if value else ""
+            menu.addAction(up + now, lambda checked=False, p=prop: self.step_picture(p, 1))
+            menu.addAction(down, lambda checked=False, p=prop: self.step_picture(p, -1))
+        menu.addSeparator()
+        reset = menu.addAction("Reset picture", lambda: self._reset_picture())
+        reset.setEnabled(any(self._picture.values()))
+
+    def step_picture(self, prop, delta):
+        """One small step of brightness / contrast / gamma for the video that is playing."""
+        if prop not in self._picture:
+            return None
+        value = picture_step(self._picture[prop], delta)
+        if set_prop(self.player, prop, value):
+            self._picture[prop] = value
+        self._status(picture_text(self._picture), announce=True)
+        return self._picture[prop]
+
+    def _fill_sync_menu(self, menu):
+        """8.6.0: sound and subtitles 0.1 s later / earlier, with Reset. Only for this file."""
+        texts = {"audio": ("Sound later (+0.1 s)", "Sound earlier (-0.1 s)", "Reset sound sync"),
+                 "subtitle": ("Subtitles later (+0.1 s)", "Subtitles earlier (-0.1 s)", "Reset subtitle sync")}
+        for i, kind in enumerate(SYNC_PROPERTIES):
+            if i:
+                menu.addSeparator()
+            later, earlier, reset = texts[kind]
+            value = self._sync[kind]
+            menu.addAction(later, lambda checked=False, k=kind: self.step_sync(k, 1))
+            menu.addAction(earlier, lambda checked=False, k=kind: self.step_sync(k, -1))
+            act = menu.addAction(reset + (f"  (now {value:+.1f} s)" if value else ""),
+                                 lambda checked=False, k=kind: self._reset_sync(kinds=(k,)))
+            act.setEnabled(bool(value))
+
+    def step_sync(self, kind, delta):
+        """One 0.1 s step of the sound or subtitle delay (mpv audio-delay / sub-delay); shown in the status line."""
+        if kind not in self._sync:
+            return None
+        value = sync_step(self._sync[kind], delta)
+        if set_prop(self.player, SYNC_PROPERTIES[kind], value):
+            self._sync[kind] = value
+        self._status(sync_text(kind, self._sync[kind]), announce=True)
+        return self._sync[kind]
+
+    def _reset_sync(self, announce=True, kinds=tuple(SYNC_PROPERTIES)):
+        """Sound / subtitles back as in the file (menu Reset, and every new file)."""
+        for kind in kinds:
+            if self._sync[kind]:
+                set_prop(self.player, SYNC_PROPERTIES[kind], 0.0)
+                self._sync[kind] = 0.0
+            if announce:
+                self._status(sync_text(kind, 0.0), announce=True)
+
+    def frame_step(self, direction):
+        """8.6.0: `.` one frame on, `,` one frame back (mpv frame-step / frame-back-step). Both pause first:
+        mpv stays paused after a step. Going back is slower (mpv decodes again from the last key frame)."""
+        if not self.player or getattr(self.player, "idle_active", True):
+            return False
+        if not self.current_path or is_audio_path(self.current_path):
+            return False
+        try:
+            self.player.command("frame-step" if direction > 0 else "frame-back-step")
+        except Exception:          # noqa: BLE001 - mpv between files
+            log.debug("frame step refused", exc_info=True)
+            return False
+        self._set_play_ui(False)
+        self._status(("Next frame" if direction > 0 else "Previous frame") + " (paused). Space plays on; "
+                     ". and , step again.")
+        return True
+
+    def _reset_picture(self, announce=True):
+        """Back to the picture as it is in the file (menu Reset, and every new file)."""
+        changed = [p for p, v in self._picture.items() if v]
+        for prop in changed:
+            set_prop(self.player, prop, 0)
+            self._picture[prop] = 0
+        if announce:
+            self._status(picture_text(self._picture), announce=True)
+
     def show_video_menu(self, pos):
         """Right-click on the video or album art."""
         menu = self._new_menu()
@@ -1513,6 +1664,12 @@ class MediaWindow(QMainWindow):
         menu.addSeparator()
         if self.player and not self.player.idle_active:
             self._fill_tracks_menu(menu)
+            if self.current_path and not is_audio_path(self.current_path):
+                self._fill_picture_menu(menu.addMenu("Picture"))
+                frames = menu.addMenu("Frame by frame")
+                frames.addAction("Next frame (.)", lambda: self.frame_step(1))
+                frames.addAction("Previous frame (,)", lambda: self.frame_step(-1))
+                self._fill_sync_menu(menu.addMenu("Audio and subtitle sync"))
             menu.addAction("Take snapshot (S)", self.take_snapshot)
             self._fill_video_size_menu(menu.addMenu("Video size"))
         menu.addAction("Leave fullscreen (Esc)" if self._is_fullscreen else "Fullscreen (F)", self._toggle_fullscreen)
@@ -1672,20 +1829,30 @@ class MediaWindow(QMainWindow):
             except Exception:          # noqa: BLE001
                 log.warning("Failed to set %s to %r", prop, value, exc_info=True)
 
-    def load_external_subtitle(self):
+    def load_external_subtitle(self, fname=None):
+        """Video menu > Subtitles > Load subtitle file... (.srt .ass .vtt): local files only (8.6.0)."""
         if not self.player or self.player.idle_active:
-            return
-        with self._modal():
-            fname, _ = QFileDialog.getOpenFileName(self, "Load Subtitle", "", "Subtitles (*.srt *.ass *.vtt *.ssa *.sub)")
-        if fname:
-            try:
-                self.player.sub_add(fname)
-                self.set_show_subtitles(True, announce=False)
-                self._status(f"Subtitle loaded: {Path(fname).name}")
-            except Exception as e:          # noqa: BLE001
-                log.exception("Could not load subtitle %s", fname)
-                with self._modal():
-                    QMessageBox.warning(self, "Subtitle Error", f"Could not load subtitle:\n{e}")
+            return False
+        if fname is None:
+            start = os.path.dirname(self.current_path) if self.current_path else ""
+            with self._modal():
+                fname, _ = QFileDialog.getOpenFileName(self, "Load subtitle file", start, SUBTITLE_FILTER)
+        if not fname:
+            return False
+        if not local_subtitle_file(fname):
+            self._status("Only subtitle files on this PC or a network drive can be loaded "
+                         "(.srt, .ass, .ssa, .vtt, .sub).", announce=True)
+            return False
+        try:
+            self.player.sub_add(fname)
+            self.set_show_subtitles(True, announce=False)
+            self._status(f"Subtitle loaded: {Path(fname).name}")
+            return True
+        except Exception as e:          # noqa: BLE001
+            log.exception("Could not load subtitle %s", fname)
+            with self._modal():
+                QMessageBox.warning(self, "Subtitle Error", f"Could not load subtitle:\n{e}")
+            return False
 
     def take_snapshot(self):
         if not self.player or self.player.idle_active or not self.current_path:
@@ -1792,6 +1959,10 @@ class MediaWindow(QMainWindow):
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("timeLabel")
         self.time_label.setAccessibleName("Time")
+        # 8.6.0: click to switch between elapsed and remaining time (remembered)
+        self.time_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.time_label.setToolTip("Click to switch between elapsed and remaining time")
+        self.time_label.installEventFilter(self)
         status_row = QHBoxLayout()
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.addWidget(self.status_label, stretch=1)
@@ -3143,6 +3314,21 @@ class MediaWindow(QMainWindow):
                                      f"Could not delete {len(failed)} of the files. They were not changed:\n\n{shown}")
 
     # ------------------------------------------------------------------ progress
+    def toggle_time_display(self):
+        """Click on the time: elapsed <-> remaining. Remembered in settings (8.6.0)."""
+        mode = "remaining" if self.settings["time_display"] == "elapsed" else "elapsed"
+        self.settings["time_display"] = mode
+        update_settings(time_display=mode)
+        self._last_tick_key = None
+        if self.player and not getattr(self.player, "idle_active", True):
+            pos = getattr(self.player, "time_pos", 0) or 0
+            dur = getattr(self.player, "duration", 0) or 0
+            if dur > 0:
+                self.time_label.setText(time_text(pos, dur, mode))
+        self._status("The time shows what is left of the track." if mode == "remaining"
+                     else "The time shows how far the track has played.")
+        return mode
+
     def _poll_player_metrics(self):
         if not self.player or self._closing:
             return
@@ -3156,7 +3342,7 @@ class MediaWindow(QMainWindow):
                 self._last_tick_key = key
                 self.progress_slider.setMaximum(int(duration))
                 self.progress_slider.setValue(int(current_time))
-                self.time_label.setText(f"{fmt_time(current_time)} / {fmt_time(duration)}")
+                self.time_label.setText(time_text(current_time, duration, self.settings["time_display"]))
                 if current_time > 0:
                     self._error_streak = 0
             self._confirm_audio_fallback(current_time)
@@ -3169,6 +3355,10 @@ class MediaWindow(QMainWindow):
                 self._update_enhance()
             elif self._enhance_watch is not None:
                 self._check_enhance_speed()
+            if self._deband_for != self.current_path:
+                self._update_deband()
+            elif self._deband_watch is not None:
+                self._check_deband_speed()
         except Exception:          # noqa: BLE001 - mpv between files
             log.debug("poll failed", exc_info=True)
 
@@ -3188,7 +3378,7 @@ class MediaWindow(QMainWindow):
         if not isinstance(params, dict) or not params.get("samplerate"):
             return                          # mpv has not opened the sound yet: try again next tick
         bits, rate = self._tag_format or (None, None)
-        text = audio_format_text(file_ext(path), codec, rate or params.get("samplerate"), bits,
+        text = audio_format_text(file_ext(source_file(path)), codec, rate or params.get("samplerate"), bits,
                                  params.get("format"))
         self._format_path = path
         self.format_label.setText(text)
@@ -3503,8 +3693,8 @@ class MediaWindow(QMainWindow):
                 self,
                 "Select Media Files",
                 "",
-                "Media Files (" + " ".join("*" + e for e in sorted(SUPPORTED_EXTENSIONS | PLAYLIST_EXTENSIONS)) + ");;"
-                "Audio (" + " ".join("*" + e for e in sorted(AUDIO_EXTENSIONS)) + ");;"
+                "Media Files (" + " ".join("*" + e for e in sorted(SUPPORTED_EXTENSIONS | PLAYLIST_EXTENSIONS)) + " *.cue);;"
+                "Audio (" + " ".join("*" + e for e in sorted(AUDIO_EXTENSIONS)) + " *.cue);;"
                 "Video (" + " ".join("*" + e for e in sorted(VIDEO_EXTENSIONS)) + ");;All Files (*)"
             )
         if files:
@@ -3689,6 +3879,10 @@ class MediaWindow(QMainWindow):
         self._played_paths.add(path)
         self._last_tick_key = None
         self._clear_ab_loop()                     # a new file starts without A-B repeat
+        self._reset_picture(announce=False)       # and with the picture as it is
+        self._reset_sync(announce=False)          # and sound and subtitles in sync as in the file
+        self._deband_blocked = False              # Deband: each file gets a new chance
+        self._deband_for = self._deband_watch = None
         self._output_watch.reset()                # and the output watch measures afresh
         self._start_stuck_since = None
         self._chapters_for, self._chapter_times = None, []
@@ -3713,7 +3907,7 @@ class MediaWindow(QMainWindow):
         self._tag_format = None
         self.format_label.hide()
         if is_audio_path(path):
-            pixmap, self._tag_format = self._read_audio_file(path)
+            pixmap, self._tag_format = self._read_audio_file(source_file(path))   # .cue: its album file
             self._sync_video_overlays()
             if pixmap:
                 self.audio_art_label.setPixmap(pixmap.scaled(

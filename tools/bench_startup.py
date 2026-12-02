@@ -13,7 +13,9 @@ before Python starts (loading the program files, antivirus checks).
 Usage (Windows, with a real screen; sound plays briefly):
   python tools/bench_startup.py "D:\\Videos\\clip.mp4"                      # from source, 3 runs
   python tools/bench_startup.py "D:\\Videos\\clip.mp4" --exe "C:\\ALMP\\ALMP.exe" --runs 5
-  python tools/bench_startup.py clip.mp4 --qt-platform windows             # Qt's own font list (old behaviour)
+  python tools/bench_startup.py clip.mp4 --qt-platform windows:darkmode=0  # light theme (ALMP adds fontengine=gdi)
+
+Qt separates platform options with ":" (windows:fontengine=gdi:darkmode=0); a "," list is ignored by Qt.
 
 Close ALMP before running it: an open ALMP would receive the file instead of starting fresh.
 The first run is usually slower (files not in the disk cache yet). Report the PC with the numbers.

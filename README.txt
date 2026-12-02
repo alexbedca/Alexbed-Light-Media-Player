@@ -1,7 +1,7 @@
 ====================================================================
                   ALEXBED LIGHT MEDIA PLAYER (ALMP)
 ====================================================================
-Version:       v8.5.0
+Version:       v8.6.0
 Developer:     Alexander Bediako
 Contact:       alexbedgh@gmail.com
 Website:       https://github.com/alexbedca/Alexbed-Light-Media-Player
@@ -18,7 +18,7 @@ other software, and it does not need administrator rights.
 
 1. Extract the ZIP file to a folder on your PC (for example in
    Documents). Do not run it from inside the ZIP.
-2. Open the extracted "ALMP-v8.5.0-Portable" folder.
+2. Open the extracted "ALMP-v8.6.0-Portable" folder.
 3. Double-click "ALMP.exe".
 4. Drag and drop a folder (or files) into the window. If the playlist
    is empty, the first file starts playing automatically.
@@ -32,7 +32,7 @@ from https://github.com/alexbedca/Alexbed-Light-Media-Player/releases
 To check that your download is the real one, compare its SHA-256
 checksum with the one on the release page. Open PowerShell in the
 folder with the zip and type:
-    Get-FileHash .\ALMP-v8.5.0-Portable.zip -Algorithm SHA256
+    Get-FileHash .\ALMP-v8.6.0-Portable.zip -Algorithm SHA256
 The long code it prints must be exactly the same as on the release
 page (capital or small letters do not matter). If it is different, do
 not run the file.
@@ -150,6 +150,15 @@ settings and log files. Then delete the ALMP folder.
   the progress bar; Ctrl+Right / Ctrl+Left jump between them.
 - A-B repeat (key B): press at the start of a part and again at its
   end; that part repeats. A third press stops it.
+- 8.6.0: right-click a video for Picture (brightness, contrast,
+  gamma), Frame by frame, Audio and subtitle sync (0.1 s steps) and
+  Subtitles > Load subtitle file (.srt .ass .vtt, files on your PC
+  only). Only for the file that is playing.
+- 8.6.0: Settings > Deband smooths stripes in dark scenes (off by
+  default; turns itself off for a video when frames drop).
+- 8.6.0: click the time to see the time left (remembered).
+- 8.6.0: an album as one file with a .cue sheet (album.flac +
+  album.cue) is listed once; the songs are chapters.
 - Help (F1) and About (version, licence, open the log folder, the
   address of the Releases page with a "Copy link" button).
 
@@ -172,6 +181,8 @@ S ................. Save a picture of the video (to Pictures)
 P ................. Show / hide the playlist drawer (fullscreen)
 L ................. Loop: Off / One (this track) / All (playlist)
 E ................. Picture sharpening off / on (to compare)
+. / , ............. Next / previous frame (stays paused)
+Click the time .... Elapsed / remaining time (remembered)
 Ctrl+F ............ Search the playlist
 Ctrl+O ............ Add files      Ctrl+Shift+O ... Add a folder
 Ctrl+S ............ Save the playlist (only the shown items)

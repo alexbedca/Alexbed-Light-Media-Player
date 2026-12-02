@@ -30,7 +30,7 @@ KINDS = {"audio": KIND_AUDIO, "video": KIND_VIDEO}
 def kind_of(path):
     """1 = audio, 2 = video, 0 = other (by extension; cheap: no splitext, no disk access)."""
     ext = "." + path.rpartition(".")[2].lower()
-    if ext in AUDIO_EXTENSIONS:
+    if ext in AUDIO_EXTENSIONS or ext == ".cue":
         return KIND_AUDIO
     if ext in VIDEO_EXTENSIONS:
         return KIND_VIDEO

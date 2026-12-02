@@ -17,7 +17,13 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.5.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.6.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+
+**New in 8.6.0:** brightness / contrast / gamma, frame by frame (`.` and `,`), audio
+and subtitle sync in 0.1 s steps and *Load subtitle file...* in the video right-click menu; an optional
+*Deband* setting (off by default); click the time for the time left; albums with a `.cue` sheet are listed
+once with the songs as chapters; light mode no longer slows the start when `QT_QPA_PLATFORM` is set.
+See the [release notes](docs/release-notes/v8.6.0.md).
 
 **New in 8.5.0:** TV-size controls and playlist in fullscreen; chapter marks and Previous/Next chapter
 (Ctrl+Left/Right); A-B repeat (B); sound presets (More bass, Clearer voices, Night); an optional "Open the
@@ -81,7 +87,12 @@ and it is not a commercial product.
   together with the search. **Save the playlist** (`Ctrl+S`) as `.m3u8`; with a search or filter on, only what
   is shown is saved.
 - **Right-click a track** for *Play*, *Play next*, *Move up / down*, *Remove from list*, *Show in folder*,
-  *Copy file path*, *Delete file...* and *Sort*. Right-click the video for play, tracks, subtitles and size.
+  *Copy file path*, *Delete file...* and *Sort*. Right-click the video for play, tracks, subtitles and size,
+  and (8.6.0, videos) *Picture* (brightness, contrast, gamma), *Frame by frame*, *Audio and subtitle sync*
+  (0.1 s steps) and *Subtitles > Load subtitle file...* (.srt, .ass, .vtt; files on your PC only). These
+  only change the file that is playing; every new file starts as it is.
+- **Albums with a `.cue` sheet** (8.6.0): a folder with `album.flac` + `album.cue` is listed once (the `.cue`)
+  and the songs are chapters. Only a sheet that names exactly one music file in the same folder is used.
 - **Drag a track** up or down in the playlist to move it (one track at a time, while no search or
   Video / Audio filter is on).
 - **Play next** queue, and **sorting** by name ("Track 2" before "Track 10", like Explorer), by folder, or reversed.
@@ -92,7 +103,8 @@ and it is not a commercial product.
   keep the playback speed, *Even out loud and quiet parts* (volume normaliser), volume up to 150%,
   show subtitles (remembered, off until you turn it on), subtitle size and a dark box behind subtitles,
   video upscaling (Standard / Sharp / High quality, mpv's own scalers), picture sharpening for low-quality videos
-  (built-in FSRCNNX, or your own shaders from a `shaders` folder), ReplayGain (off by default; automatic / track / album), media keys in the background, *Run at Startup*, and
+  (built-in FSRCNNX, or your own shaders from a `shaders` folder), *Deband* (8.6.0: smooths stripes in dark
+  scenes; off by default, turns itself off for a video when frames drop), ReplayGain (off by default; automatic / track / album), media keys in the background, *Run at Startup*, and
   **Make ALMP my default player** / **"Play with ALMP" and "Add to ALMP playlist"** when you right-click
   files (one or many) or a folder in Explorer (your Windows account only, can be undone).
 - **High-contrast theme** (black, white and yellow) for every part of the window, including the welcome screen.
@@ -146,8 +158,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.5.0-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.5.0-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.6.0-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.6.0-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 
@@ -212,6 +224,8 @@ Check the download first: `sha256sum -c ALMP-vX.Y.Z-Linux-x86_64.tar.gz.sha256.t
 | P | Show / hide the playlist drawer (fullscreen) |
 | L | Loop: Off, One (this track), All (whole playlist) |
 | E | Picture sharpening off / on (low-quality videos), to compare |
+| . / , | Next / previous frame; the video stays paused (new in 8.6.0) |
+| Click the time | Elapsed / remaining time, remembered (new in 8.6.0) |
 | Ctrl+F | Search the playlist (Down goes to the list, Esc clears) |
 | Ctrl+O / Ctrl+Shift+O | Add files / add a folder |
 | Ctrl+S | Save the playlist (only the shown items when a search or filter is on) |

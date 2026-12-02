@@ -83,6 +83,8 @@ KEYBOARD_ROWS = [
     ("S", "Save a picture of the video (in your Pictures folder)"),
     ("L", "Loop: Off, One (this track), All (whole playlist). Always Off when ALMP starts."),
     ("E", "Picture sharpening off / on (low-quality videos), to compare"),
+    (".  /  ,", "Next / previous frame (the video stays paused)"),
+    ("Click the time", "Switch between elapsed and remaining time (remembered)"),
     ("P", "Show / hide the playlist"),
     ("Ctrl+F", "Search the playlist"),
     ("Ctrl+O / Ctrl+Shift+O", "Add files / add a folder"),
@@ -108,6 +110,13 @@ Press <b>Enter</b> to play the first match.</p>
 <h3>Change the order of the playlist</h3>
 <p>Drag a track up or down with the mouse (one at a time, while no search or Video / Audio filter is on),
 or right-click it and choose <b>Move up</b> / <b>Move down</b>.</p>
+<h3>Picture, sync and subtitle files</h3>
+<p>Right-click the video: <b>Picture</b> (brighter, contrast, gamma), <b>Frame by frame</b>,
+<b>Audio and subtitle sync</b> (0.1 s steps) and <b>Subtitles &gt; Load subtitle file...</b>
+(.srt, .ass, .vtt from your PC). These only change the file that is playing; the next file starts as it is.</p>
+<h3>Albums with a .cue sheet</h3>
+<p>A folder with one big album file and its .cue sheet (album.flac + album.cue) is listed once; the songs
+are chapters (marks on the seek bar, Ctrl+Left / Ctrl+Right).</p>
 <h3>Bigger text and buttons</h3>
 <p>Click the <b>gear</b> button, then choose an <b>Interface size</b> and press <b>Apply now</b>.
 <b>High contrast</b> (black, white and yellow) is there too, and on the half-circle button.</p>
@@ -531,6 +540,13 @@ class SettingsDialog(QDialog):
         lay.addLayout(row)
         lay.addWidget(_note(SHADERS_NOTE))
         self._update_shader_note()
+        self.deband = QCheckBox("Deband (smooth stripes in dark scenes and cartoons)")
+        self.deband.setChecked(bool(s.get("deband", False)))
+        self.deband.setToolTip("Smooths the visible bands in skies, shadows and anime.\n"
+                               "Turns itself off for a video when the graphics card drops frames.\n"
+                               "Always on with \"High quality\" upscaling.")
+        self.deband.toggled.connect(win.set_deband)
+        lay.addWidget(self.deband)
         lay.addWidget(_line())
 
         # --- Music (lossless) ---

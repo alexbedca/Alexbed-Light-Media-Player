@@ -14,7 +14,15 @@ import time
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from .logsetup import log
-from .media import PLAYLIST_EXTENSIONS, SUPPORTED_EXTENSIONS, file_ext, read_playlist_file
+from .media import (
+    CUE_EXTENSION,
+    PLAYLIST_EXTENSIONS,
+    SUPPORTED_EXTENSIONS,
+    apply_cue_sheets,
+    cue_audio_file,
+    file_ext,
+    read_playlist_file,
+)
 from .naturalsort import natural_key
 from .store import make_entry
 
@@ -27,8 +35,9 @@ def _skip_dir(name):
 
 
 def _sorted_children(path, should_stop):
-    """(files, dirs) of one folder, each in natural order. Unreadable folders give nothing."""
-    files, dirs = [], []
+    """(files, dirs) of one folder, each in natural order. Unreadable folders give nothing.
+    8.6.0: an album file with a fitting .cue sheet is listed as the .cue (once, songs as chapters)."""
+    files, dirs, cues = [], [], []
     try:
         with os.scandir(path) as it:
             for entry in it:
@@ -39,12 +48,18 @@ def _sorted_children(path, should_stop):
                     if entry.is_dir(follow_symlinks=False):
                         if not _skip_dir(name):
                             dirs.append(entry.path)
-                    elif file_ext(name) in SUPPORTED_EXTENSIONS:
-                        files.append(entry.path)
+                    else:
+                        ext = file_ext(name)
+                        if ext in SUPPORTED_EXTENSIONS:
+                            files.append(entry.path)
+                        elif ext == CUE_EXTENSION:
+                            cues.append(entry.path)
                 except OSError:
                     continue
     except OSError:
         log.debug("Cannot read folder %s", path, exc_info=True)
+    if cues:
+        files = apply_cue_sheets(files, cues)
     return files, dirs
 
 
@@ -87,6 +102,8 @@ def iter_targets(targets, should_stop=lambda: False):
         ext = file_ext(t)
         if ext in SUPPORTED_EXTENSIONS and os.path.isfile(t):
             singles.append(t)
+        elif ext == CUE_EXTENSION and os.path.isfile(t) and cue_audio_file(t):
+            singles.append(t)                    # a .cue opened or dropped by itself
         else:
             others.append(t)
     singles.sort(key=lambda p: natural_key(os.path.basename(p)))

@@ -51,7 +51,96 @@ def is_media_name(name):
 
 
 def is_audio_path(path):
-    return file_ext(path) in AUDIO_EXTENSIONS
+    ext = file_ext(path)
+    return ext in AUDIO_EXTENSIONS or ext == CUE_EXTENSION
+
+
+# ------------------------------------------------------------------ 8.6.0: .cue album sheets
+# An album ripped as one file (album.flac) with a cue sheet (album.cue) next to it: ALMP lists the
+# .cue INSTEAD of the big file, so the album appears once and mpv shows the songs as chapters
+# (seek-bar marks, Ctrl+Left / Ctrl+Right). Only a sheet that names exactly ONE audio file that is in
+# the same folder takes over; any other sheet is ignored and the files are listed as before.
+CUE_EXTENSION = ".cue"
+_CUE_FILE_LINE = re.compile(r'^\s*FILE\s+(?:"([^"]+)"|(\S+))', re.IGNORECASE | re.MULTILINE)
+_CUE_MAX_BYTES = 256 * 1024
+
+
+def _cue_text(data):
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return ""
+
+
+def cue_file_names(text):
+    """The file names a cue sheet's FILE lines name, in order (without folders)."""
+    names = []
+    for m in _CUE_FILE_LINE.finditer(text or ""):
+        name = (m.group(1) or m.group(2) or "").strip()
+        if name:
+            names.append(name.replace("\\", "/").rsplit("/", 1)[-1])
+    return names
+
+
+def cue_audio_file(cue_path, folder_files=None, read=None):
+    """The one audio file in the same folder that this .cue plays, or None when the sheet names no file,
+    several files, a file that is not there, or something that is not music.
+    `folder_files` (optional): the folder's files already listed, to avoid asking the disk again."""
+    try:
+        if read is None:
+            with open(cue_path, "rb") as f:
+                data = f.read(_CUE_MAX_BYTES)
+        else:
+            data = read(cue_path)
+    except OSError:
+        return None
+    written = cue_file_names(_cue_text(data) if isinstance(data, bytes) else data)
+    names = set(n.lower() for n in written)
+    if len(names) != 1:
+        return None
+    wanted = names.pop()
+    folder = os.path.dirname(cue_path)
+    if folder_files is None:
+        try:
+            folder_files = [os.path.join(folder, n) for n in os.listdir(folder)]
+        except OSError:
+            return None
+    for path in folder_files:
+        if os.path.basename(path).lower() == wanted:
+            return path if file_ext(path) in AUDIO_EXTENSIONS else None     # e.g. a CD image (.bin)
+    if os.path.exists(os.path.join(folder, written[0])):
+        return None                     # the sheet's own file is there but is not music (a CD image)
+    music = [p for p in folder_files if file_ext(p) in AUDIO_EXTENSIONS]
+    # Rips often name "album.wav" in the sheet while the folder holds "album.flac"; mpv then opens the file
+    # with the same name and another extension, so ALMP does too (only when exactly one fits).
+    stem = os.path.splitext(wanted)[0]
+    same = [p for p in music if os.path.splitext(os.path.basename(p))[0].lower() == stem]
+    return same[0] if len(same) == 1 else None
+
+
+def apply_cue_sheets(files, cues, read=None):
+    """One folder's media files with each album file that a .cue sheet plays replaced by that sheet
+    (the .cue takes the album file's place in the order). Sheets that do not fit are left out."""
+    if not cues:
+        return files
+    replace = {}
+    for cue in sorted(cues):
+        target = cue_audio_file(cue, files, read)
+        if target is not None and target not in replace:
+            replace[target] = cue
+    if not replace:
+        return files
+    log.debug("Cue sheets used instead of their album files: %d", len(replace))
+    return [replace.get(p, p) for p in files]
+
+
+def source_file(path):
+    """The file that holds the sound: for a .cue, its album file (for album art and tags); else the path."""
+    if file_ext(path) == CUE_EXTENSION:
+        return cue_audio_file(path) or path
+    return path
 
 
 def display_title(path):
