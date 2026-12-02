@@ -17,7 +17,11 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.6.1 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.6.2 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+
+**New in 8.6.2:** on a TV the whole app is bigger from the start (*Interface size: Automatic*, the new default): playlist, buttons, text and Settings at 150%, not only in fullscreen. Monitors and laptops look as before. See the [release notes](docs/release-notes/v8.6.2.md).
+
+![ALMP 8.6.2 playing a video, with the playlist](images/screenshot-v8.6.2-window.png)
 
 **New in 8.6.1:** leaving fullscreen no longer jumps (the TV-size bar and a long playlist showed in the wrong place for a moment). See the [release notes](docs/release-notes/v8.6.1.md).
 
@@ -111,8 +115,10 @@ and it is not a commercial product.
   files (one or many) or a folder in Explorer (your Windows account only, can be undone).
 - **High-contrast theme** (black, white and yellow) for every part of the window, including the welcome screen.
   The half-filled circle button on the control bar turns it on or off at once.
-- **Interface sizes 100% to 200%** (*Apply now* restarts ALMP at the new size). At large sizes or on small
-  screens the control bar switches to icons and two rows, so nothing is cut off.
+- **Interface size Automatic** (8.6.2, the default): on a TV (a screen over 32" that is not ultrawide, or one
+  that reports only its shape, as TVs and AV receivers do) the whole app opens at 150%; on monitors and laptops
+  at 100%. A size you pick yourself (100% to 200%) always wins (*Apply now* restarts ALMP at the new size). At
+  large sizes or on small screens the control bar switches to icons and two rows, so nothing is cut off.
 - **Keyboard and screen readers.** Every control can be reached with Tab and has a name for screen readers.
   Space presses a focused button; the playlist keeps its arrow keys. Press `F1` for help.
 - **Media keys in the background.** Play/Pause, Next and Previous keys work while you are in another program,
@@ -160,8 +166,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.6.1-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.6.1-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.6.2-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.6.2-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 

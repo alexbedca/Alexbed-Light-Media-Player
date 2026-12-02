@@ -390,6 +390,12 @@ def win(qapp, tmp_path, monkeypatch):
     yield w
     w.close()
     qapp.processEvents()
+    # Delete the closed window now, not "later": restyling the whole app (high contrast) in a later test
+    # touched half-destroyed windows of earlier tests and crashed Qt now and then (seen in 8.6.2 work).
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+    qapp.processEvents()
 
 
 @pytest.fixture(scope="module")

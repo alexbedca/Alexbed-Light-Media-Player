@@ -112,6 +112,17 @@ def bar_shown(im, box):
     return dark > 0.5 and play_button(im, box) is not None, dark
 
 
+def control_area(im, w, h):
+    """The bottom area that holds the whole Play/Pause button, at any interface size (100%: ~140 px,
+    150% on a TV: taller). Grows until the button found no longer touches the area's top edge."""
+    for tall in (140, 210, 280, 350):
+        box = (0, max(0, h - tall), w, h)
+        b = play_button(im, box)
+        if b and b[1] > box[1] + 4:
+            return box
+    return (0, max(0, h - 140), w, h)
+
+
 def accent_centre(im, box):
     b = play_button(im, box)
     return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2) if b else None
@@ -275,7 +286,7 @@ def key(name):
 
 def start(*args):
     cmd = [PROG, *args] if PROG != "src" else [os.path.expanduser("~/venv/bin/python"), "main.py", *args]
-    data = tempfile.mkdtemp(prefix="almp-mouse-data-")     # default settings, nothing left behind
+    data = tempfile.mkdtemp(prefix="almp-mouse-data-")     # default settings; close() deletes it
     p = subprocess.Popen(cmd, stdout=open("/tmp/mouse-check.out", "w"), stderr=subprocess.STDOUT,
                          env=dict(os.environ, ALMP_DATA_DIR=data),
                          cwd=os.path.expanduser("~/ALMP-Linux") if PROG == "src" else None)
@@ -287,6 +298,7 @@ def start(*args):
         if mpris("status") == "Playing":
             break
         time.sleep(0.25)
+    p.almp_data = data
     return p
 
 
@@ -294,10 +306,13 @@ def close(p):
     run("wmctrl", "-c", "Light Media")
     try:
         p.wait(5)
-        return True
+        ok = True
     except subprocess.TimeoutExpired:
         p.kill()
-        return False
+        p.wait(5)
+        ok = False
+    shutil.rmtree(p.almp_data, ignore_errors=True)  # nothing left behind
+    return ok
 
 
 # ---------- 1. a video: fullscreen, pointer, double-click, right-click, scroll
@@ -368,10 +383,11 @@ time.sleep(1.5)
 # ---------- 2. windowed: seek bar drag, Next button
 wid, x, y, w, h = win()
 im = grab("windowed")
-bar_area = (0, h - 140, w, h)
+bar_area = control_area(im, w, h)
 centre = accent_centre(im, bar_area)
 if centre:
-    seek_y = play_button(im, bar_area)[1] - 38      # the seek bar is 38 px above the buttons
+    pb = play_button(im, bar_area)                 # the seek bar sits about one button height above it:
+    seek_y = pb[1] - (pb[3] - pb[1])               # 38 px at 100%, ~55 px at 150% (TV "Automatic")
     left, right = 12, w - 12                       # playlist hidden: the bar spans the window
     for _ in range(10):                            # paused, so the position does not run on before it is read
         mpris("pause")
@@ -402,9 +418,10 @@ p = start(MUSIC)
 time.sleep(1)
 wid, x, y, w, h = win()
 im = grab("music-window")
-centre = accent_centre(im, (0, h - 140, w, h))
+bar_area = control_area(im, w, h)
+centre = accent_centre(im, bar_area)
 if centre:
-    bl, bt, br, bb = play_button(im, (0, h - 140, w, h))
+    bl, bt, br, bb = play_button(im, bar_area)
     cy = (bt + bb) // 2
     t1 = mpris("metadata", "xesam:title")
     click(x + br + 8 + 20, y + cy)               # Next starts 8 px right of Play/Pause

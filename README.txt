@@ -1,7 +1,7 @@
 ====================================================================
                   ALEXBED LIGHT MEDIA PLAYER (ALMP)
 ====================================================================
-Version:       v8.6.1
+Version:       v8.6.2
 Developer:     Alexander Bediako
 Contact:       alexbedgh@gmail.com
 Website:       https://github.com/alexbedca/Alexbed-Light-Media-Player
@@ -18,7 +18,7 @@ other software, and it does not need administrator rights.
 
 1. Extract the ZIP file to a folder on your PC (for example in
    Documents). Do not run it from inside the ZIP.
-2. Open the extracted "ALMP-v8.6.1-Portable" folder.
+2. Open the extracted "ALMP-v8.6.2-Portable" folder.
 3. Double-click "ALMP.exe".
 4. Drag and drop a folder (or files) into the window. If the playlist
    is empty, the first file starts playing automatically.
@@ -32,7 +32,7 @@ from https://github.com/alexbedca/Alexbed-Light-Media-Player/releases
 To check that your download is the real one, compare its SHA-256
 checksum with the one on the release page. Open PowerShell in the
 folder with the zip and type:
-    Get-FileHash .\ALMP-v8.6.1-Portable.zip -Algorithm SHA256
+    Get-FileHash .\ALMP-v8.6.2-Portable.zip -Algorithm SHA256
 The long code it prints must be exactly the same as on the release
 page (capital or small letters do not matter). If it is different, do
 not run the file.
@@ -210,9 +210,12 @@ Double-click video  Fullscreen on / off
   warns you that the file will be deleted PERMANENTLY and only does
   it if you click "Yes". "Remove" only takes the file off the
   playlist; the file is kept.
-- Interface size: changes after ALMP restarts ("Apply now" in
-  Settings restarts it; the playlist is not kept unless "Open the
-  last playlist" is on).
+- Interface size: "Automatic" (the default, 8.6.2) opens the whole
+  app at 150% on a TV (a screen over 32", or one that reports only
+  its shape, as TVs and AV receivers do) and at 100% on monitors and
+  laptops. A size you pick yourself always wins. It changes after
+  ALMP restarts ("Apply now" in Settings restarts it; the playlist
+  is not kept unless "Open the last playlist" is on).
 - ALMP keeps all its files in a "Data" folder next to ALMP.exe, so
   deleting the ALMP folder removes everything. Only if that folder
   cannot be written to (for example in Program Files) does ALMP use

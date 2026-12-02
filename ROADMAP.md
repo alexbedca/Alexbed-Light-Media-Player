@@ -18,6 +18,16 @@ Plans can change - open an issue or a discussion if something matters to you.
 - [ ] Narrator check of the main buttons in the release checklist
 - [ ] README.txt (the guide inside the zip) checked against README.md for every release
 
+## Next: v8.7 (ideas, not started)
+- [ ] Interface size Automatic: ask "Is ALMP on a TV?" once when the screen reports nothing useful (remember
+      the answer for that screen, changeable in Settings)
+- [ ] The Windows volume / media pop-up shows "Unknown app" for ALMP (likely since 8.2.8 dropped the own
+      AppUserModelID, which fixed the double taskbar button): find a way to show the name without bringing
+      that back
+- [ ] Windows screen size: also try QueryDisplayConfig when there is no EDID in the registry
+- [ ] A long status message (e.g. "Picture sharpening turned off ... frames dropped. Press E ...") runs into the
+      time at large sizes and is cut off: shorten it or wrap it
+
 ## Done (v8.5.0, 2026-12-01) - TV, chapters, sound, Linux audio
 - [x] TV-size fullscreen control bar and playlist drawer (closes the open v8.2.0 item)
 - [x] Chapter marks on the seek bar, Previous/Next chapter (Ctrl+Left/Right); A-B repeat (B)
