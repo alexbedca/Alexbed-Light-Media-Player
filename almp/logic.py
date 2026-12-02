@@ -265,9 +265,8 @@ LARGE_BUTTON_MODES = ("auto", "always", "never")
 
 # 8.6.1: "Automatic" looks at how big the screen really is (the size the screen reports to the PC), so a
 # desk monitor you sit close to keeps normal-size controls and only a TV gets the big ones.
-TV_MONITOR_MAX_INCHES = 32.0      # under this: a desk monitor -> normal size in fullscreen
-TV_FULL_SIZE_INCHES = 43.0        # from this: a TV -> the full TV size (as in 8.5.0)
-TV_MIDDLE_SCALE = 1.5             # in between (32-42"): somewhat bigger
+TV_MONITOR_MAX_INCHES = 32.5      # up to this (a 32" screen reports about 31.5-32.2"): a monitor -> normal size;
+                                  # bigger: a TV -> the full TV size (as in 8.5.0). Alexander's choice.
 SCREEN_SIZE_SANE_INCHES = (10.0, 150.0)   # outside this the reported size is not real (0, or the shape only)
 
 
@@ -289,9 +288,9 @@ def tv_scale(mode, fullscreen, screen_height_px, diagonal_inches=None):
     """How much bigger the start-screen text and buttons get in fullscreen (1.0 = normal size).
 
     * "never"  -> always 1.0
-    * "auto"   -> only in fullscreen. 8.6.1: by the screen's real size when it reports one: under 32" (a desk
-                  monitor) normal size, 32-42" 1.5x, 43" and up (a TV) grows with the screen height (about 2x
-                  at 1080p). Without a believable size: grows with the screen height, as in 8.5.0.
+    * "auto"   -> only in fullscreen. 8.6.1: by the screen's real size when it reports one: 32" and below (a
+                  monitor) normal size; bigger (a TV) grows with the screen height (about 2x at 1080p).
+                  Without a believable size: grows with the screen height, as in 8.5.0.
     * "always" -> grows with the screen height, also in a normal window, and at least 1.5x
     The screen height is the logical height Qt reports, so ALMP's own interface size is already included."""
     if mode not in LARGE_BUTTON_MODES:
@@ -309,11 +308,8 @@ def tv_scale(mode, fullscreen, screen_height_px, diagonal_inches=None):
         return max(1.5, f)
     if not fullscreen:
         return 1.0
-    if diagonal_inches is not None:
-        if diagonal_inches < TV_MONITOR_MAX_INCHES:
-            return 1.0
-        if diagonal_inches < TV_FULL_SIZE_INCHES:
-            return min(f, TV_MIDDLE_SCALE)
+    if diagonal_inches is not None and diagonal_inches <= TV_MONITOR_MAX_INCHES:
+        return 1.0
     return f
 
 

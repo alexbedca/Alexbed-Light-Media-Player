@@ -477,10 +477,11 @@ def test_screen_diagonal_from_the_reported_size():
 def test_automatic_tv_size_keeps_desk_monitors_normal():
     from almp.logic import tv_scale
     assert tv_scale("auto", True, 1080, 23.8) == 1.0                     # 24" monitor: normal size
-    assert tv_scale("auto", True, 1080, 31.9) == 1.0
-    assert tv_scale("auto", True, 1080, 32.0) == 1.5                     # 32-42": a bit bigger
-    assert tv_scale("auto", True, 768, 40.0) < 1.5                       # never more than the pixel rule gives
-    assert tv_scale("auto", True, 1080, 43.0) == 2.0                     # a TV: as in 8.5.0
+    assert tv_scale("auto", True, 1080, 31.5) == 1.0                     # a 32" monitor (reports ~31.5-32.2")
+    assert tv_scale("auto", True, 1080, 32.2) == 1.0
+    assert tv_scale("auto", True, 1080, 32.6) == 2.0                     # bigger: a TV, as in 8.5.0
+    assert 1.4 < tv_scale("auto", True, 768, 40.0) < 1.5                 # the pixel rule decides how big
+    assert tv_scale("auto", True, 1080, 43.0) == 2.0
     assert tv_scale("auto", True, 1080, 55.0) == 2.0
     assert tv_scale("auto", True, 1080, None) == 2.0                     # size unknown: as in 8.5.0
     assert tv_scale("auto", False, 1080, 55.0) == 1.0                    # never in a normal window
