@@ -306,7 +306,7 @@ def screen_mm(platform=None):
     return screen_info(platform)[0]
 
 
-def describe_screen(size, source, scale, edid=None):
+def describe_screen(size, source, scale, edid=None, system_scale=1.0):
     """One plain line for About and the log: what ALMP saw and what "Automatic" decided."""
     if is_av_receiver(edid):
         name = edid_name(edid) or edid_maker(edid)
@@ -325,17 +325,55 @@ def describe_screen(size, source, scale, edid=None):
             what = f'{w} x {h} mm = {diag:.0f}" ultrawide -> monitor'
         else:
             what = f'{w} x {h} mm = {diag:.0f}" -> ' + ("TV" if diag > TV_MONITOR_MAX_INCHES else "monitor")
-    return f"Screen: {what}; from {source}. Interface size Automatic = {round(scale * 100)}%."
+    line = f"Screen: {what}; from {source}. Interface size Automatic = {round(scale * 100)}%"
+    if system_scale > 1.01:
+        added = extra_scale(scale, system_scale)
+        line += (f" (Windows already scales this screen to {round(system_scale * 100)}%, ALMP adds "
+                 f"{round(added * 100)}%)")
+    return line + "."
+
+
+def windows_display_scale():
+    """Windows' own display scale for the main monitor (1.0, 1.25, 1.5 ...), or 1.0. Qt applies it by itself."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, shcore = ctypes.WinDLL("user32"), ctypes.WinDLL("shcore")
+        user32.MonitorFromPoint.restype = wintypes.HMONITOR
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        shcore.GetScaleFactorForMonitor.argtypes = [wintypes.HMONITOR, ctypes.POINTER(ctypes.c_int)]
+        factor = ctypes.c_int(100)
+        if shcore.GetScaleFactorForMonitor(user32.MonitorFromPoint(wintypes.POINT(0, 0), 1), ctypes.byref(factor)):
+            return 1.0
+        return max(1.0, factor.value / 100.0)
+    except Exception:          # noqa: BLE001
+        return 1.0
+
+
+def system_display_scale(platform=None):
+    platform = sys.platform if platform is None else platform
+    return windows_display_scale() if platform == "win32" else 1.0
+
+
+def extra_scale(wanted, system_scale):
+    """What ALMP adds on top of the system's own scaling so the total is `wanted` (never below 100%).
+    The offline PC: Windows already at 150% on the TV, so Automatic adds nothing (8.6.2 test build: 225%)."""
+    try:
+        return max(1.0, round(float(wanted) / max(1.0, float(system_scale)), 2))
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 1.0
 
 
 def automatic_ui_scale():
     """The size "Automatic" means on this PC now (read once per run, so Settings shows what Qt got)."""
     if "scale" not in _cache:
         size, source, edid = screen_info()
+        wanted = ui_scale_for_edid(size, edid)
+        system = system_display_scale()
         _cache["mm"] = size
-        _cache["scale"] = ui_scale_for_edid(size, edid)
+        _cache["scale"] = extra_scale(wanted, system)
         _cache["is_tv"] = is_tv(size, edid)
-        _cache["report"] = describe_screen(size, source, _cache["scale"], edid)
+        _cache["report"] = describe_screen(size, source, wanted, edid, system)
     return _cache["scale"]
 
 

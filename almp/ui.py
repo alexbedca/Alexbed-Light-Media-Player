@@ -2198,7 +2198,12 @@ class MediaWindow(QMainWindow):
         self.remove_from_list_button.setAccessibleName("Remove the selected item from the list")
         self.remove_from_list_button.clicked.connect(self.remove_from_playlist)
         self.options_layout_1.addWidget(self.remove_from_list_button)
+        # 8.6.2: never narrower than their text ("+ Add Media" was cut to "Add Med" at 225%); the playlist
+        # panel's minimum width follows, so the splitter keeps room for them.
+        for b in (self.add_media_button, self.clear_playlist_button, self.remove_from_list_button):
+            b.setSizePolicy(QSizePolicy.Policy.Minimum, b.sizePolicy().verticalPolicy())
         self.right_layout.addWidget(self.options_widget_1)
+        self._update_panel_min_width()
 
         self.options_widget_2 = QWidget()
         self.options_layout_2 = QGridLayout(self.options_widget_2)
@@ -3717,6 +3722,12 @@ class MediaWindow(QMainWindow):
         f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h, diag, wide)) if self._is_fullscreen else 1.0
         self._apply_fs_scale(f)
 
+    def _update_panel_min_width(self):
+        """8.6.2: the playlist panel is never narrower than its button row needs (at least 250 px)."""
+        m = self.right_layout.contentsMargins()
+        need = self.options_widget_1.minimumSizeHint().width() + m.left() + m.right()
+        self.right_panel.setMinimumWidth(max(250, need))
+
     def _apply_fs_scale(self, f):
         if abs(f - self._fs_scale) < 0.01:
             return
@@ -3736,6 +3747,8 @@ class MediaWindow(QMainWindow):
         self.volume_label.setPixmap(make_icon("volume", icon_color(self._high_contrast), ICON_PX).pixmap(vpx, vpx))
         self._bar_widths = None                 # fonts changed: measure the control row again
         self._bar_mode = None
+        if f <= 1.0:
+            self._update_panel_min_width()      # back in the window: room for the playlist buttons
         QTimer.singleShot(0, self._update_bar_mode)
 
     def set_large_buttons(self, value):

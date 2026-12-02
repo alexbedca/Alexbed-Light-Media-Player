@@ -318,3 +318,31 @@ def test_apply_now_is_always_clickable(win, monkeypatch):  # noqa: F811
     dlg._scale_changed(0, save=False)                                     # Automatic, same size as running
     assert dlg.apply_scale.isEnabled()
     dlg.close()
+
+
+# ------------------------------------------------------------------ no double scaling (Windows 150% + ALMP 150%)
+
+def test_automatic_never_doubles_the_systems_own_scaling():
+    assert screensize.extra_scale(1.5, 1.0) == 1.5            # Windows 100% on a TV: ALMP adds 150%
+    assert screensize.extra_scale(1.5, 1.5) == 1.0            # the offline PC: Windows 150% already (was 225%)
+    assert screensize.extra_scale(1.5, 1.25) == 1.2
+    assert screensize.extra_scale(1.5, 2.0) == 1.0            # never smaller than the system's own size
+    assert screensize.extra_scale(1.0, 1.5) == 1.0            # a monitor stays as Windows shows it
+    line = screensize.describe_screen((1280, 720), "EDID override", 1.5, None, 1.5)
+    assert "Windows already scales this screen to 150%, ALMP adds 100%" in line
+
+
+def test_automatic_ui_scale_uses_the_system_scale(monkeypatch):
+    monkeypatch.setattr(screensize, "_cache", {})
+    monkeypatch.setattr(screensize, "screen_info", lambda platform=None: ((1280, 720), "EDID override", None))
+    monkeypatch.setattr(screensize, "system_display_scale", lambda platform=None: 1.5)
+    assert screensize.automatic_ui_scale() == 1.0 and screensize.detected_tv() is True
+
+
+@qt
+def test_playlist_buttons_never_cut_their_text(win, qapp):  # noqa: F811
+    win.set_playlist_panel(True)
+    win.splitter.setSizes([1000, 100])                         # squeeze the playlist panel
+    qapp.processEvents()
+    for b in (win.add_media_button, win.clear_playlist_button, win.remove_from_list_button):
+        assert b.width() >= b.sizeHint().width(), b.text()
