@@ -153,3 +153,12 @@ def test_a_receiver_name_never_makes_a_monitor_with_a_size_big():
     assert screensize.ui_scale_for_edid((527, 296), _receiver_edid("YMH", b"YAMAHA")) == 1.0
     assert screensize.ui_scale_for_edid((1330, 750), _receiver_edid("SAM", b"SAMSUNG")) == 1.5   # a 60" TV
     assert screensize.ui_scale_for_edid((160, 90), None) == 1.5                                   # shape only
+
+
+def test_alexanders_yamaha_rx_v379_with_no_size_is_a_tv():
+    # The offline PC: CRU lists "YMH31AD - RX-V379 (active)", the receiver's own EDID, size 0.
+    e = _receiver_edid("YMH", b"RX-V379", cm=(0, 0))
+    assert screensize.edid_size_mm(e) is None and screensize.edid_maker(e) == "YMH"
+    assert screensize.ui_scale_for_edid(screensize.edid_size_mm(e), e) == 1.5
+    line = screensize.describe_screen(None, 'EDID YMH31AD ("RX-V379")', 1.5, e)
+    assert "AV receiver -> TV" in line and 'YMH31AD ("RX-V379")' in line and "= 150%" in line

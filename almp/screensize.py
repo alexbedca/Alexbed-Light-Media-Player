@@ -190,24 +190,38 @@ def windows_screen_info():
         info.cbSize = ctypes.sizeof(info)
         if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
             return None, "main monitor not found", None
-        dev = DISPLAY_DEVICEW()
-        dev.cb = ctypes.sizeof(dev)
-        if user32.EnumDisplayDevicesW(info.szDevice, 0, ctypes.byref(dev), 1):   # EDD_GET_DEVICE_INTERFACE_NAME
+        # The monitor attached to that output NOW (a receiver and the TV behind it can take turns, e.g.
+        # YMH31AD and SAM03EA): the one Windows marks active, else the first. Its device instance names the
+        # registry key, so an old entry of another monitor is never read.
+        device_id = ""
+        for j in range(8):
+            dev = DISPLAY_DEVICEW()
+            dev.cb = ctypes.sizeof(dev)
+            if not user32.EnumDisplayDevicesW(info.szDevice, j, ctypes.byref(dev), 1):   # EDD_GET_DEVICE_INTERFACE_NAME
+                break
+            if not device_id or dev.StateFlags & 1:                                    # DISPLAY_DEVICE_ACTIVE
+                device_id, device_text = dev.DeviceID, dev.DeviceString
+                if dev.StateFlags & 1:
+                    break
+        if device_id:
             try:
-                edid = _windows_registry_edid(dev.DeviceID)
+                edid = _windows_registry_edid(device_id)
             except OSError:
                 edid = None
             if edid:
-                name = edid_name(edid) or dev.DeviceString
+                model = device_id.split("#")[1] if device_id.count("#") >= 2 else ""
+                label = f'EDID {model} ("{edid_name(edid) or device_text}")'.replace('EDID  ', 'EDID ')
                 size = edid_size_mm(edid)
-                if size is None:
+                if size is None and not is_av_receiver(edid):
+                    # A tool such as CRU may keep an edited copy with a size. Never for a receiver's own EDID:
+                    # with no size it already means "a TV is behind it".
                     try:
-                        override = _windows_registry_edid_override(dev.DeviceID)
+                        override = _windows_registry_edid_override(device_id)
                     except OSError:
                         override = None
                     if override and edid_size_mm(override):
-                        return edid_size_mm(override), f'EDID override of the main monitor ("{name}")', override
-                return size, f'EDID of the main monitor ("{name}")', edid
+                        return edid_size_mm(override), f"{label}, edited copy (EDID override)", override
+                return size, label, edid
         hdc = gdi32.CreateDCW(info.szDevice, info.szDevice, None, None)
         if not hdc:
             return None, "no EDID, no size from Windows", None
