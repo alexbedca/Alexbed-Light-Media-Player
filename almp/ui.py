@@ -91,6 +91,7 @@ from .logic import (
     decide_after_track_end,
     extend_sleep_ms,
     fmt_time,
+    is_ultrawide,
     local_subtitle_file,
     next_from_queue,
     next_loop_mode,
@@ -3680,13 +3681,14 @@ class MediaWindow(QMainWindow):
             h = screen.geometry().height()
             size = screen.physicalSize()
             diag = screen_diagonal_inches(size.width(), size.height())   # 8.6.1: a monitor or a TV?
+            wide = is_ultrawide(size.width(), size.height())
         except (AttributeError, RuntimeError):
-            h, diag = 0, None
+            h, diag, wide = 0, None, False
         self.welcome_widget.set_tv_scale(tv_scale(self.settings.get("large_buttons", "auto"),
-                                                  self._is_fullscreen, h, diag))
+                                                  self._is_fullscreen, h, diag, wide))
         # 8.5.0: the fullscreen control bar and playlist drawer grow too (at most 2x, so the bar still
         # fits). Only in fullscreen: the normal window keeps its sizes even with "Always big".
-        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h, diag)) if self._is_fullscreen else 1.0
+        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h, diag, wide)) if self._is_fullscreen else 1.0
         self._apply_fs_scale(f)
 
     def _apply_fs_scale(self, f):

@@ -267,6 +267,7 @@ LARGE_BUTTON_MODES = ("auto", "always", "never")
 # desk monitor you sit close to keeps normal-size controls and only a TV gets the big ones.
 TV_MONITOR_MAX_INCHES = 32.5      # up to this (a 32" screen reports about 31.5-32.2"): a monitor -> normal size;
                                   # bigger: a TV -> the full TV size (as in 8.5.0). Alexander's choice.
+ULTRAWIDE_MIN_RATIO = 2.0         # 21:9 (2.33) and 32:9 (3.56) desk monitors; TVs are 16:9 (1.78)
 SCREEN_SIZE_SANE_INCHES = (10.0, 150.0)   # outside this the reported size is not real (0, or the shape only)
 
 
@@ -284,12 +285,23 @@ def screen_diagonal_inches(width_mm, height_mm):
     return inches if low <= inches <= high else None
 
 
-def tv_scale(mode, fullscreen, screen_height_px, diagonal_inches=None):
+def is_ultrawide(width_mm, height_mm):
+    """An ultrawide desk monitor (21:9, 32:9): wider than twice its height. A 34" one is bigger than 32" but
+    you sit close to it, so it keeps normal-size controls. Unknown sizes are not ultrawide."""
+    try:
+        w, h = float(width_mm), float(height_mm)
+    except (TypeError, ValueError):
+        return False
+    return w > 0 and h > 0 and w / h >= ULTRAWIDE_MIN_RATIO
+
+
+def tv_scale(mode, fullscreen, screen_height_px, diagonal_inches=None, ultrawide=False):
     """How much bigger the start-screen text and buttons get in fullscreen (1.0 = normal size).
 
     * "never"  -> always 1.0
     * "auto"   -> only in fullscreen. 8.6.1: by the screen's real size when it reports one: 32" and below (a
-                  monitor) normal size; bigger (a TV) grows with the screen height (about 2x at 1080p).
+                  monitor) or an ultrawide monitor normal size; bigger (a TV) grows with the screen height
+                  (about 2x at 1080p).
                   Without a believable size: grows with the screen height, as in 8.5.0.
     * "always" -> grows with the screen height, also in a normal window, and at least 1.5x
     The screen height is the logical height Qt reports, so ALMP's own interface size is already included."""
@@ -308,7 +320,7 @@ def tv_scale(mode, fullscreen, screen_height_px, diagonal_inches=None):
         return max(1.5, f)
     if not fullscreen:
         return 1.0
-    if diagonal_inches is not None and diagonal_inches <= TV_MONITOR_MAX_INCHES:
+    if diagonal_inches is not None and (diagonal_inches <= TV_MONITOR_MAX_INCHES or ultrawide):
         return 1.0
     return f
 

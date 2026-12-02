@@ -368,8 +368,8 @@ class SettingsDialog(QDialog):
         lay.addLayout(row)
         lay.addWidget(_note("Big text and buttons on a TV or large screen: the start screen, the controls and "
                             "the playlist in fullscreen. Automatic makes them bigger only in fullscreen and only on a big "
-                            "screen, by the size the screen reports: a monitor of 32\" or less keeps normal sizes, a "
-                            "bigger screen (a TV) gets up to twice the size. Always big also does it on monitors; Never "
+                            "screen, by the size the screen reports: a monitor of 32\" or less, or an ultrawide monitor, "
+                            "keeps normal sizes; a bigger screen (a TV) gets up to twice the size. Always big also does it on monitors; Never "
                             "keeps the normal sizes. No restart needed."))
         self.scale_note = _note("The size changes after ALMP restarts. Your playlist is not kept when it "
                                 "restarts, unless \"Open the last playlist\" is on (Playback).")

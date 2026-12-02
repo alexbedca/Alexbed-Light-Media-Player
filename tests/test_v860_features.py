@@ -489,6 +489,16 @@ def test_automatic_tv_size_keeps_desk_monitors_normal():
     assert tv_scale("never", True, 1080, 55.0) == 1.0
 
 
+def test_ultrawide_monitors_are_not_tvs():
+    from almp.logic import is_ultrawide, tv_scale
+    assert is_ultrawide(800, 335)            # 34" 21:9
+    assert is_ultrawide(1200, 335)           # 49" 32:9
+    assert not is_ultrawide(1210, 680)       # 55" 16:9 TV
+    assert not is_ultrawide(527, 296) and not is_ultrawide(0, 0) and not is_ultrawide(None, 1)
+    assert tv_scale("auto", True, 1440, 34.0, ultrawide=True) == 1.0
+    assert tv_scale("auto", True, 1080, 55.0, ultrawide=False) == 2.0
+
+
 @qt
 def test_fullscreen_on_a_24_inch_monitor_keeps_normal_controls(win, monkeypatch, qapp):  # noqa: F811
     from PyQt6.QtCore import QSize
