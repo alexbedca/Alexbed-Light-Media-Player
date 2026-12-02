@@ -166,6 +166,7 @@ from .player import (
 )
 from .playlist_model import PlaylistModel
 from .scanner import FolderScanner
+from .screensize import resolve_ui_scale
 from .settings import (
     SCALE_CHOICES,
     effective_settings,
@@ -831,9 +832,10 @@ class MediaWindow(QMainWindow):
         update_settings(**{key: value})
 
     def save_ui_scale(self, value):
-        self.settings["ui_scale"] = float(value)
-        update_settings(ui_scale=float(value))
-        if abs(float(value) - self.running_scale) > 0.01:
+        value = "auto" if value == "auto" else float(value)
+        self.settings["ui_scale"] = value
+        update_settings(ui_scale=value)
+        if abs(resolve_ui_scale(value) - self.running_scale) > 0.01:
             self._status("Interface size saved. It changes when ALMP restarts (Settings > Apply now).")
 
     def restart_for_new_size(self):

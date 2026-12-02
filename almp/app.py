@@ -32,6 +32,7 @@ from .paths import (
     legacy_log_dir,
     legacy_settings_dir,
 )
+from .screensize import resolve_ui_scale
 from .settings import (
     effective_settings,
     load_settings,
@@ -256,7 +257,7 @@ def main(argv=None):
     settings = effective_settings(load_settings())
     scale = 1.0
     if "QT_SCALE_FACTOR" not in os.environ:
-        scale = float(settings["ui_scale"])
+        scale = resolve_ui_scale(settings["ui_scale"])      # 8.6.2: "auto" = bigger on a TV
         if abs(scale - 1.0) > 0.01:
             os.environ["QT_SCALE_FACTOR"] = str(scale)
             os.environ["ALMP_SET_SCALE_FACTOR"] = "1"

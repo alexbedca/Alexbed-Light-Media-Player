@@ -285,6 +285,18 @@ def screen_diagonal_inches(width_mm, height_mm):
     return inches if low <= inches <= high else None
 
 
+# 8.6.2: a size that is only the picture's shape (16 x 9 cm, 16 x 10 cm). TVs and AV receivers report this
+# (the Media PC's LG home theater: 160 x 90 mm); monitors report their real size.
+SHAPE_ONLY_SIZES_MM = {(160, 90), (160, 100), (16, 9), (16, 10)}
+
+
+def is_shape_only_size(width_mm, height_mm):
+    try:
+        return (int(round(float(width_mm))), int(round(float(height_mm)))) in SHAPE_ONLY_SIZES_MM
+    except (TypeError, ValueError):
+        return False
+
+
 def is_ultrawide(width_mm, height_mm):
     """An ultrawide desk monitor (21:9, 32:9): wider than twice its height. A 34" one is bigger than 32" but
     you sit close to it, so it keeps normal-size controls. Unknown sizes are not ultrawide."""

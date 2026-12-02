@@ -38,7 +38,7 @@ LEGACY_SETTINGS_KEYS = ("remember_playlist", "loop_single")
 
 SETTINGS_VERSION = 2          # 1 = v8.0.x (no "settings_version" key), 2 = v8.1
 
-SCALE_CHOICES = [("Normal (100%)", 1.0), ("Large (125%)", 1.25), ("Extra large (150%)", 1.5), ("Huge (200%)", 2.0)]
+SCALE_CHOICES = [("Automatic (bigger on a TV)", "auto"), ("Normal (100%)", 1.0), ("Large (125%)", 1.25), ("Extra large (150%)", 1.5), ("Huge (200%)", 2.0)]
 VIDEO_SIZE_CHOICES = [("Fit (whole picture)", "fit"), ("Fill (cropped)", "fill"), ("Stretch", "stretch")]
 LARGE_BUTTON_CHOICES = [("Automatic (big on a TV in fullscreen)", "auto"), ("Always big", "always"), ("Never", "never")]
 SUBTITLE_SIZE_CHOICES = [("Small", 0.8), ("Normal", 1.0), ("Large", 1.3), ("Huge", 1.7)]
@@ -59,7 +59,7 @@ DEFAULTS = {
     "shuffle": True,
     "remove_played": False,        # v8.1: Off for new installs (a list that shrinks surprised people)
     "high_contrast": False,
-    "ui_scale": 1.0,
+    "ui_scale": "auto",            # 8.6.2: "auto" = 150% on a TV (over 32"), 100% elsewhere
     "video_size": "fit",
     "keep_speed": True,            # the chosen speed stays for the next tracks (until ALMP closes)
     "normalize_volume": False,     # "Even out loud and quiet parts"
@@ -227,8 +227,10 @@ def effective_settings(raw):
     except (TypeError, ValueError):
         vol = DEFAULTS["volume"]
     out["volume"] = max(0, min(max_volume, vol))
-    scale = _as_float(raw.get("ui_scale", 1.0), 1.0, 0.75, 3.0)
-    out["ui_scale"] = scale
+    # 8.6.2: only the Settings window writes ui_scale, so a number in the file is the user's own choice and
+    # always wins (also 1.0). No value, "auto" or a broken one: Automatic (bigger on a TV).
+    raw_scale = raw.get("ui_scale", "auto")
+    out["ui_scale"] = "auto" if raw_scale == "auto" else _as_float(raw_scale, "auto", 0.75, 3.0)
     vs = raw.get("video_size", "fit")
     out["video_size"] = vs if vs in {v for _l, v in VIDEO_SIZE_CHOICES} else "fit"
     lb = raw.get("large_buttons", "auto")

@@ -1,0 +1,105 @@
+"""ALMP 8.6.2: interface size "Automatic" makes the whole app bigger on a TV from the start."""
+import os
+
+from almp import screensize
+from almp.settings import DEFAULTS, SCALE_CHOICES, effective_settings
+
+
+def _edid(cm=(121, 68), dtd_mm=(1209, 680)):
+    e = bytearray(128)
+    e[:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+    e[21], e[22] = cm
+    if dtd_mm:
+        e[54], e[55] = 0x02, 0x3A                                   # a pixel clock: a timing, not text
+        w, h = dtd_mm
+        e[66], e[67], e[68] = w & 0xFF, h & 0xFF, ((w >> 8) << 4) | (h >> 8)
+    return bytes(e)
+
+
+def test_ui_scale_for_screen_uses_the_tv_rule():
+    assert screensize.ui_scale_for_screen(527, 296) == 1.0          # Alexander's 24" monitors
+    assert screensize.ui_scale_for_screen(700, 394) == 1.0          # 31.6": a 32" monitor
+    assert screensize.ui_scale_for_screen(1209, 680) == 1.5         # a 55" TV (the Media PC)
+    assert screensize.ui_scale_for_screen(800, 335) == 1.0          # 34" ultrawide
+    assert screensize.ui_scale_for_screen(160, 90) == 1.5           # only the shape: a TV / AV receiver
+    assert screensize.ui_scale_for_screen(16, 9) == 1.5             # (the Media PC's LG home theater)
+    assert screensize.ui_scale_for_screen(160, 100) == 1.5
+    assert screensize.ui_scale_for_screen(154, 86) == 1.0           # a real 7" screen is not "shape only"
+    assert screensize.ui_scale_for_screen(0, 0) == 1.0              # nothing reported: normal size
+
+
+def test_edid_size():
+    assert screensize.edid_size_mm(_edid()) == (1209, 680)          # the exact size in mm wins
+    assert screensize.edid_size_mm(_edid(dtd_mm=None)) == (1210, 680)   # else the size in cm
+    assert screensize.edid_size_mm(_edid(cm=(0, 0), dtd_mm=None)) is None
+    assert screensize.edid_size_mm(b"\x00" * 128) is None           # not EDID
+    assert screensize.edid_size_mm(b"") is None
+
+
+def _drm(tmp_path, outputs):
+    for name, status, edid in outputs:
+        d = tmp_path / name
+        d.mkdir()
+        (d / "status").write_text(status + "\n", encoding="ascii")
+        (d / "edid").write_bytes(edid)
+    (tmp_path / "card0").mkdir()                                    # the card itself is not an output
+    return str(tmp_path)
+
+
+def test_linux_reads_the_one_connected_screen(tmp_path):
+    drm = _drm(tmp_path, [("card0-HDMI-A-1", "connected", _edid()),
+                          ("card0-DP-1", "disconnected", b"")])
+    assert screensize.linux_screen_mm(drm) == (1209, 680)
+
+
+def test_linux_with_several_screens_or_none_is_unknown(tmp_path):
+    drm = _drm(tmp_path, [("card0-HDMI-A-1", "connected", _edid()),
+                          ("card0-eDP-1", "connected", _edid(cm=(34, 19), dtd_mm=(344, 193)))])
+    assert screensize.linux_screen_mm(drm) is None                  # which one ALMP opens on is not known
+    assert screensize.linux_screen_mm(str(tmp_path / "missing")) is None
+
+
+def test_automatic_is_the_default_and_a_users_choice_wins(monkeypatch):
+    assert DEFAULTS["ui_scale"] == "auto" and SCALE_CHOICES[0][1] == "auto"
+    assert effective_settings({})["ui_scale"] == "auto"             # never chose: Automatic
+    assert effective_settings({"ui_scale": "auto"})["ui_scale"] == "auto"
+    assert effective_settings({"ui_scale": 1.0})["ui_scale"] == 1.0    # chose Normal: stays Normal, also on a TV
+    assert effective_settings({"ui_scale": 1.25})["ui_scale"] == 1.25
+    monkeypatch.setattr(screensize, "_cache", {"scale": 1.5})
+    assert screensize.resolve_ui_scale("auto") == 1.5
+    assert screensize.resolve_ui_scale(1.0) == 1.0
+    assert screensize.resolve_ui_scale("junk") == 1.0
+
+
+def test_automatic_ui_scale_reads_the_screen_once(monkeypatch):
+    calls = []
+    monkeypatch.setattr(screensize, "_cache", {})
+    monkeypatch.setattr(screensize, "screen_mm", lambda platform=None: calls.append(1) or (1209, 680))
+    assert screensize.automatic_ui_scale() == 1.5
+    assert screensize.automatic_ui_scale() == 1.5 and len(calls) == 1
+    monkeypatch.setattr(screensize, "_cache", {})
+    monkeypatch.setattr(screensize, "screen_mm", lambda platform=None: None)
+    assert screensize.automatic_ui_scale() == 1.0                   # unknown: normal size
+
+
+def test_fullscreen_on_a_tv_lands_at_about_twice_not_three_times():
+    # With the whole app at 1.5x on a 1080p TV, Qt reports a logical height of 720, so the fullscreen TV size
+    # adds 1.33x: 2x in all, as in 8.6.1. It must not multiply 1.5 by 2.
+    from almp.logic import tv_scale
+    fs = min(2.0, tv_scale("auto", True, 1080 / 1.5, 55.0))
+    assert abs(fs * 1.5 - 2.0) < 0.01
+
+
+def test_screen_size_is_never_read_from_the_network_or_written():
+    src = open(screensize.__file__, encoding="utf-8").read()
+    for word in ("socket", "urllib", "http", "requests", "open(os.path.join(path, \"edid\"), \"w"):
+        assert word not in src
+    assert os.path.basename(screensize.__file__) == "screensize.py"
+
+
+def test_media_pc_lg_home_theater_edid_counts_as_a_tv(tmp_path):
+    # Real EDID values read from the Media PC (HDMI-A-1, "LG-BDHT"): 16 x 9 cm, timing size 160 x 90 mm.
+    drm = _drm(tmp_path, [("card1-HDMI-A-1", "connected", _edid(cm=(16, 9), dtd_mm=(160, 90))),
+                          ("card1-VGA-1", "disconnected", b"")])
+    size = screensize.linux_screen_mm(drm)
+    assert size == (160, 90) and screensize.ui_scale_for_screen(*size) == 1.5

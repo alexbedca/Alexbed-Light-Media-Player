@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 from . import APP_TITLE, __version__
 from .logsetup import log
 from .paths import data_dir_is_portable, get_log_dir, get_resource_path, get_settings_dir
+from .screensize import resolve_ui_scale
 from .settings import (
     ENHANCE_CHOICES,
     LARGE_BUTTON_CHOICES,
@@ -666,7 +667,7 @@ class SettingsDialog(QDialog):
     @staticmethod
     def _scale_index(value):
         for i, (_l, v) in enumerate(SCALE_CHOICES):
-            if abs(v - float(value)) < 0.01:
+            if v == value or (v != "auto" and value != "auto" and abs(v - float(value)) < 0.01):
                 return i
         return 0
 
@@ -674,7 +675,8 @@ class SettingsDialog(QDialog):
         if 0 <= index < len(SCALE_CHOICES):
             if save:
                 self.win.save_ui_scale(SCALE_CHOICES[index][1])
-            self.apply_scale.setEnabled(abs(SCALE_CHOICES[index][1] - self.win.running_scale) > 0.01)
+            wanted = resolve_ui_scale(SCALE_CHOICES[index][1])
+            self.apply_scale.setEnabled(abs(wanted - self.win.running_scale) > 0.01)
 
     def _apply_scale_now(self):
         self.accept()
