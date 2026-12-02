@@ -435,3 +435,25 @@ def test_a_cue_naming_album_wav_finds_album_flac(tmp_path):
     assert cue_audio_file(str(tmp_path / "album.cue")).endswith("album.flac")
     (tmp_path / "album.mp3").write_bytes(b"x")                   # two could fit: none is used
     assert cue_audio_file(str(tmp_path / "album.cue")) is None
+
+
+# ------------------------------------------------------------------ 8.6.1: leaving fullscreen in one step
+
+@qt
+def test_leaving_fullscreen_shows_the_normal_layout_at_once(win, monkeypatch, qapp):  # noqa: F811
+    # Before 8.6.1 the normal window first showed the TV-size bar (2x) across the whole width and the
+    # playlist pushed aside, and only fixed that a moment later: a visible jump on a TV with a long list.
+    _video(win, monkeypatch)
+    win.settings["large_buttons"] = "always"
+    win.set_playlist_panel(True)
+    qapp.processEvents()
+    normal_play_width = win.play_button.width()
+    win._toggle_fullscreen()
+    qapp.processEvents()
+    assert win._fs_scale > 1.0
+    win._toggle_fullscreen()                     # no processEvents: this is what the first paint shows
+    assert win._fs_scale == 1.0 and not win._is_fullscreen
+    assert win.control_panel_widget.parent() is not win            # back in the window, not the overlay
+    assert win.play_button.minimumWidth() <= normal_play_width
+    assert win.play_button.width() == normal_play_width
+    assert win.right_panel.isVisibleTo(win)

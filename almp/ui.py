@@ -3583,19 +3583,34 @@ class MediaWindow(QMainWindow):
 
     def _toggle_fullscreen(self):
         if self._is_fullscreen:
+            # 8.6.1: put the layout back first (bar and playlist out of the overlay, the TV-size bar back
+            # to normal size), while the window is still fullscreen, then change the window once. Before,
+            # the normal window showed a double-size bar across the whole width and the playlist pushed
+            # aside for 50-60 ms with 100,000 items (longer on slower PCs): a visible jump.
+            self._is_fullscreen = False
+            self.setUpdatesEnabled(False)
+            try:
+                self._exit_fullscreen_ui()
+                self.fullscreen_title_label.hide()
+                self.main_layout.setContentsMargins(0, 0, 0, 0)
+                self._apply_tv_mode()
+            finally:
+                self.setUpdatesEnabled(True)
             # One state change only: showNormal() straight followed by showMaximized() could leave
             # the window without its title bar on Windows.
             if self._pre_fs_maximized:
                 self.showMaximized()
             else:
                 self.showNormal()
-            self._is_fullscreen = False
-            self._exit_fullscreen_ui()
             if not self._pre_fs_maximized:
                 if self._pre_fs_geometry is not None:
                     self.setGeometry(self._pre_fs_geometry)
                 else:
                     self._size_to_screen()
+            # Lay out at the new size and choose the bar's one-/two-row form now, not one event later.
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+            self._update_bar_mode()
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
             QTimer.singleShot(250, self._check_window_frame)
             self._show_cursor()
             self.hide_timer.stop()
