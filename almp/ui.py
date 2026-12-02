@@ -203,6 +203,15 @@ class _Bridge(QObject):
     sorted_ready = pyqtSignal(object, int, str)
 
 
+PLAYLIST_SHARE = 0.25     # 8.6.1: the playlist panel's part of the window width (was 0.32), as the splitter's 3:1
+
+
+def playlist_split(width):
+    """Splitter sizes [video side, playlist] for a window `width` pixels wide."""
+    side = int(width * PLAYLIST_SHARE)
+    return [int(width) - side, side]
+
+
 def layout_first_fullscreen(platform=None):
     """8.6.1: change the layout before the window state when fullscreen starts or ends (Windows only;
     see MediaWindow._toggle_fullscreen for why Linux keeps the 8.6.0 order)."""
@@ -292,6 +301,7 @@ class MediaWindow(QMainWindow):
         self._fs_title_key = None
         self._pre_fs_maximized = False
         self._pre_fs_geometry = None
+        self._pre_fs_split = None          # 8.6.1: the playlist width before fullscreen, put back after
         self._end_event_pending = False
         self._ext_queue = []
         self._ext_add_only = False        # files came from "Add to ALMP playlist": do not interrupt
@@ -402,7 +412,7 @@ class MediaWindow(QMainWindow):
             h = min(720, int(geo.height() * 0.9))
             self.resize(w, h)
             self.move(geo.x() + (geo.width() - w) // 2, geo.y() + (geo.height() - h) // 2)
-            self.splitter.setSizes([int(w * 0.68), int(w * 0.32)])
+            self.splitter.setSizes(playlist_split(w))
         except (AttributeError, RuntimeError):
             self.resize(1200, 700)
 
@@ -3432,6 +3442,8 @@ class MediaWindow(QMainWindow):
         bar = self.control_panel_widget
         if bar.parent() is self:
             return
+        sizes = self.splitter.sizes()
+        self._pre_fs_split = sizes if len(sizes) == 2 and sizes[1] > 0 else None
         self.left_layout.removeWidget(bar)
         bar.setParent(self)
         bar.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
@@ -3453,6 +3465,10 @@ class MediaWindow(QMainWindow):
         bar.show()
         self.splitter.addWidget(self.right_panel)
         self.right_panel.setVisible(self._panel_wanted)
+        if self._panel_wanted and self._pre_fs_split:
+            # 8.6.1: the playlist gets back the width it had (Qt gave it a new one: the control bar then
+            # changed between two rows and one row after a fullscreen round trip).
+            self.splitter.setSizes(self._pre_fs_split)
         self.fs_close_button.hide()
         self._update_fs_button()
         if self._bar_mode:
@@ -3553,7 +3569,7 @@ class MediaWindow(QMainWindow):
                 w = max(self.splitter.width(), 600)
                 sizes = self.splitter.sizes()
                 if len(sizes) == 2 and sizes[1] < 200:
-                    self.splitter.setSizes([int(w * 0.68), int(w * 0.32)])
+                    self.splitter.setSizes(playlist_split(w))
             else:
                 fw = QApplication.focusWidget()
                 if fw is not None and self.right_panel.isAncestorOf(fw):

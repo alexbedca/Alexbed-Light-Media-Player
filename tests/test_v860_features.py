@@ -515,3 +515,25 @@ def test_fullscreen_on_a_24_inch_monitor_keeps_normal_controls(win, monkeypatch,
     assert win._fs_scale == 2.0
     win._is_fullscreen = False
     win._apply_tv_mode()
+
+
+# ------------------------------------------------------------------ 8.6.1: the playlist keeps its width
+
+def test_playlist_split():
+    from almp.ui import playlist_split
+    assert playlist_split(1200) == [900, 300]
+
+
+@qt
+def test_fullscreen_round_trip_keeps_the_playlist_width_and_bar_form(win, monkeypatch, qapp):  # noqa: F811
+    _video(win, monkeypatch)
+    win.set_playlist_panel(True)
+    win.splitter.setSizes([700, 400])                 # the user dragged it wider
+    qapp.processEvents()
+    before, mode = win.splitter.sizes(), win._bar_mode
+    win._toggle_fullscreen()
+    qapp.processEvents()
+    win._toggle_fullscreen()
+    qapp.processEvents()
+    assert win.splitter.sizes() == before
+    assert win._bar_mode == mode
