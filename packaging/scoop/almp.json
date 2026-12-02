@@ -7,7 +7,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/download/v8.6.1/ALMP-v8.6.1-Portable.zip",
-            "hash": "17D2F0E604C5ECC2C3E66619227F05EA1B9145BD1C69328A9EC08E501E0261D9",
+            "hash": "DCC79728D6D3123E7B9BA0155D147253557BD9FA83E9225A287CCAA53CFCB840",
             "extract_dir": "ALMP-v8.6.1-Portable"
         }
     },
