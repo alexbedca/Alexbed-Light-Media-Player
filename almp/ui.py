@@ -81,6 +81,7 @@ from .logic import (
     SPEED_CHOICES,
     SUBTITLE_FILTER,
     SYNC_PROPERTIES,
+    TV_MONITOR_MAX_INCHES,
     MediaCommandFilter,
     ab_loop_next,
     add_to_queue,
@@ -166,7 +167,7 @@ from .player import (
 )
 from .playlist_model import PlaylistModel
 from .scanner import FolderScanner
-from .screensize import resolve_ui_scale
+from .screensize import detected_tv, resolve_ui_scale
 from .settings import (
     SCALE_CHOICES,
     effective_settings,
@@ -3700,6 +3701,13 @@ class MediaWindow(QMainWindow):
             size = screen.physicalSize()
             diag = screen_diagonal_inches(size.width(), size.height())   # 8.6.1: a monitor or a TV?
             wide = is_ultrawide(size.width(), size.height())
+            # 8.6.2: on the main screen use ALMP's own EDID decision (it knows AV receivers); Qt's size comes
+            # from Windows, which showed the offline PC's Yamaha as a 22" monitor (480 x 270 mm).
+            verdict = detected_tv() if screen is QGuiApplication.primaryScreen() else None
+            if verdict is True:
+                diag, wide = None, False            # a TV: the resolution decides how big (up to 2x)
+            elif verdict is False and diag is None:
+                diag = TV_MONITOR_MAX_INCHES        # a monitor even if Qt has no believable size
         except (AttributeError, RuntimeError):
             h, diag, wide = 0, None, False
         self.welcome_widget.set_tv_scale(tv_scale(self.settings.get("large_buttons", "auto"),

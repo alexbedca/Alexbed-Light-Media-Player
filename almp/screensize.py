@@ -35,7 +35,16 @@ def ui_scale_for_screen(width_mm, height_mm):
 # the size is unknown, so a monitor that reports its size is never made big by a name.
 RECEIVER_MAKERS = {"YMH": "Yamaha", "DON": "Denon", "MJI": "Marantz", "ONK": "Onkyo", "PIO": "Pioneer"}
 RECEIVER_NAME_WORDS = ("YAMAHA", "DENON", "MARANTZ", "ONKYO", "PIONEER", "INTEGRA", "HARMAN", "ARCAM", "ANTHEM",
-                       "AVR", "RECEIVER", "BDHT", "HTIB", "STR-", "RX-V")
+                       "RECEIVER", "BDHT", "HTIB")
+# Receiver model names (the EDID name has at most 13 characters). Alexander's Yamaha: "RX-V379".
+RECEIVER_MODEL_PATTERNS = (
+    r"^RX-[VA]\d",          # Yamaha RX-V379, RX-A2080
+    r"^AVR",                # Denon AVR-X1700H, Harman Kardon AVR 151
+    r"^(SR|NR)\d{4}",       # Marantz SR6015, NR1711
+    r"^TX-(NR|SR|RZ|L)\d",  # Onkyo TX-NR686, TX-SR393
+    r"^VSX-?\d",            # Pioneer VSX-934
+    r"^STR-[A-Z]{1,2}\d",   # Sony STR-DH790, STR-AN1000
+)
 
 
 def edid_maker(edid):
@@ -57,15 +66,31 @@ def is_av_receiver(edid):
     if edid_maker(edid) in RECEIVER_MAKERS:
         return True
     name = edid_name(edid).upper()
-    return any(word in name for word in RECEIVER_NAME_WORDS)
+    if any(word in name for word in RECEIVER_NAME_WORDS):
+        return True
+    import re
+    return any(re.match(pattern, name) for pattern in RECEIVER_MODEL_PATTERNS)
 
 
 def ui_scale_for_edid(size, edid=None):
-    """The Automatic size from what the screen reports: its size when there is one (ui_scale_for_screen);
-    with no size, 150% only for an AV receiver's own EDID (the TV is behind it), else 100%."""
+    """The Automatic size from what the screen reports. An AV receiver's EDID (maker code or name) means a TV
+    is behind it, WHATEVER size it reports: a receiver has no screen, and the offline PC's Yamaha RX-V379 sends
+    a made-up 480 x 270 mm (22"), even inside the TV's own registry entry (SAM03EA). Otherwise: by its size
+    (ui_scale_for_screen); no believable size: 100%."""
+    if is_av_receiver(edid):
+        return TV_UI_SCALE
     if size and (is_shape_only_size(*size) or screen_diagonal_inches(*size) is not None):
         return ui_scale_for_screen(*size)
-    return TV_UI_SCALE if is_av_receiver(edid) else 1.0
+    return 1.0
+
+
+def is_tv(size, edid=None):
+    """True (a TV), False (a monitor) or None (nothing to go by) - for fullscreen's TV size."""
+    if is_av_receiver(edid) or (size and is_shape_only_size(*size)):
+        return True
+    if size and screen_diagonal_inches(*size) is not None:
+        return ui_scale_for_screen(*size) > 1.0
+    return None
 
 
 def edid_size_mm(edid):
@@ -254,10 +279,10 @@ def screen_mm(platform=None):
 
 def describe_screen(size, source, scale, edid=None):
     """One plain line for About and the log: what ALMP saw and what "Automatic" decided."""
-    receiver = is_av_receiver(edid) and not (size and (is_shape_only_size(*size)
-                                                        or screen_diagonal_inches(*size) is not None))
-    if receiver:
-        what = (f"{size[0]} x {size[1]} mm (not believable)" if size else "no size") + " = an AV receiver -> TV"
+    if is_av_receiver(edid):
+        name = edid_name(edid) or edid_maker(edid)
+        what = ((f"{size[0]} x {size[1]} mm ignored" if size else "no size")
+                + f' = an AV receiver ("{name}"), the TV is behind it -> TV')
     elif not size:
         what = "no size"
     else:
@@ -280,8 +305,15 @@ def automatic_ui_scale():
         size, source, edid = screen_info()
         _cache["mm"] = size
         _cache["scale"] = ui_scale_for_edid(size, edid)
+        _cache["is_tv"] = is_tv(size, edid)
         _cache["report"] = describe_screen(size, source, _cache["scale"], edid)
     return _cache["scale"]
+
+
+def detected_tv():
+    """The screen check's answer for the screen ALMP opens on: True, False or None (unknown)."""
+    automatic_ui_scale()
+    return _cache.get("is_tv")
 
 
 def screen_report():

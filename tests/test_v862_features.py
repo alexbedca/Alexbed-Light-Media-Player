@@ -145,14 +145,16 @@ def test_an_av_receiver_without_a_size_counts_as_a_tv():
     assert screensize.ui_scale_for_edid(None, _receiver_edid("ABC", b"DENON-AVR")) == 1.5    # by name
     assert screensize.ui_scale_for_edid(None, _receiver_edid("SAM", b"SAMSUNG")) == 1.0      # no size, a TV maker: 100%
     assert screensize.ui_scale_for_edid(None, None) == 1.0
-    assert "AV receiver -> TV" in screensize.describe_screen(None, "EDID", 1.5, _receiver_edid())
+    assert "an AV receiver" in screensize.describe_screen(None, "EDID", 1.5, _receiver_edid())
 
 
-def test_a_receiver_name_never_makes_a_monitor_with_a_size_big():
-    # Only an unknown size looks at the maker/name: a 24" screen that reports its size stays 100%.
-    assert screensize.ui_scale_for_edid((527, 296), _receiver_edid("YMH", b"YAMAHA")) == 1.0
-    assert screensize.ui_scale_for_edid((1330, 750), _receiver_edid("SAM", b"SAMSUNG")) == 1.5   # a 60" TV
-    assert screensize.ui_scale_for_edid((160, 90), None) == 1.5                                   # shape only
+def test_a_receivers_reported_size_is_ignored_but_monitors_keep_theirs():
+    # A receiver has no screen: whatever size it sends means nothing (the offline PC's Yamaha sent 480 x 270 mm).
+    assert screensize.ui_scale_for_edid((527, 296), _receiver_edid("YMH", b"YAMAHA")) == 1.5
+    # Real screens keep their own size: a 24" monitor 100%, a 60" TV 150%, shape only 150%.
+    assert screensize.ui_scale_for_edid((527, 296), _receiver_edid("SAM", b"LF24T450F")) == 1.0
+    assert screensize.ui_scale_for_edid((1330, 750), _receiver_edid("SAM", b"SAMSUNG")) == 1.5
+    assert screensize.ui_scale_for_edid((160, 90), None) == 1.5
 
 
 def test_alexanders_yamaha_rx_v379_with_no_size_is_a_tv():
@@ -161,7 +163,7 @@ def test_alexanders_yamaha_rx_v379_with_no_size_is_a_tv():
     assert screensize.edid_size_mm(e) is None and screensize.edid_maker(e) == "YMH"
     assert screensize.ui_scale_for_edid(screensize.edid_size_mm(e), e) == 1.5
     line = screensize.describe_screen(None, 'EDID YMH31AD ("RX-V379")', 1.5, e)
-    assert "AV receiver -> TV" in line and 'YMH31AD ("RX-V379")' in line and "= 150%" in line
+    assert "an AV receiver" in line and 'YMH31AD ("RX-V379")' in line and "= 150%" in line
 
 
 # ------------------------------------------------------------------ Alexander's rule: Automatic first, a choice wins
