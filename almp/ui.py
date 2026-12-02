@@ -91,6 +91,7 @@ from .logic import (
     decide_after_track_end,
     extend_sleep_ms,
     fmt_time,
+    is_ultrawide,
     local_subtitle_file,
     next_from_queue,
     next_loop_mode,
@@ -101,6 +102,7 @@ from .logic import (
     remove_played_for_loop,
     remove_played_to_save,
     resume_start_for,
+    screen_diagonal_inches,
     sleep_fade_factor,
     sleep_minutes_left,
     speed_for_new_track,
@@ -201,6 +203,21 @@ class _Bridge(QObject):
     sorted_ready = pyqtSignal(object, int, str)
 
 
+PLAYLIST_SHARE = 0.25     # 8.6.1: the playlist panel's part of the window width (was 0.32), as the splitter's 3:1
+
+
+def playlist_split(width):
+    """Splitter sizes [video side, playlist] for a window `width` pixels wide."""
+    side = int(width * PLAYLIST_SHARE)
+    return [int(width) - side, side]
+
+
+def layout_first_fullscreen(platform=None):
+    """8.6.1: change the layout before the window state when fullscreen starts or ends (Windows only;
+    see MediaWindow._toggle_fullscreen for why Linux keeps the 8.6.0 order)."""
+    return (sys.platform if platform is None else platform) == "win32"
+
+
 class MediaWindow(QMainWindow):
     def __init__(self, running_scale=1.0):
         super().__init__()
@@ -284,6 +301,7 @@ class MediaWindow(QMainWindow):
         self._fs_title_key = None
         self._pre_fs_maximized = False
         self._pre_fs_geometry = None
+        self._pre_fs_split = None          # 8.6.1: the playlist width before fullscreen, put back after
         self._end_event_pending = False
         self._ext_queue = []
         self._ext_add_only = False        # files came from "Add to ALMP playlist": do not interrupt
@@ -394,7 +412,7 @@ class MediaWindow(QMainWindow):
             h = min(720, int(geo.height() * 0.9))
             self.resize(w, h)
             self.move(geo.x() + (geo.width() - w) // 2, geo.y() + (geo.height() - h) // 2)
-            self.splitter.setSizes([int(w * 0.68), int(w * 0.32)])
+            self.splitter.setSizes(playlist_split(w))
         except (AttributeError, RuntimeError):
             self.resize(1200, 700)
 
@@ -2283,7 +2301,9 @@ class MediaWindow(QMainWindow):
             b.setMinimumWidth(round((w if wide else (64 if b is self.play_button else 48)) * k))
         self.previous_button.setText("Prev" if wide else "")
         self.next_button.setText("Next" if wide else "")
-        self._set_play_ui(self._is_playing())
+        # 8.6.1: keep the play state the button already shows. Asking mpv here cost about 13 ms per read
+        # while mpv was resizing its picture (twice per fullscreen switch), so the stretched picture stayed longer.
+        self._set_play_ui(self.play_button.accessibleName() == "Pause")
         in_row2 = self.tools_row_layout.indexOf(self.tools_box) >= 0
         if mode == "narrow" and not in_row2:
             self.controls_layout.removeWidget(self.tools_box)
@@ -3422,6 +3442,8 @@ class MediaWindow(QMainWindow):
         bar = self.control_panel_widget
         if bar.parent() is self:
             return
+        sizes = self.splitter.sizes()
+        self._pre_fs_split = sizes if len(sizes) == 2 and sizes[1] > 0 else None
         self.left_layout.removeWidget(bar)
         bar.setParent(self)
         bar.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
@@ -3443,6 +3465,10 @@ class MediaWindow(QMainWindow):
         bar.show()
         self.splitter.addWidget(self.right_panel)
         self.right_panel.setVisible(self._panel_wanted)
+        if self._panel_wanted and self._pre_fs_split:
+            # 8.6.1: the playlist gets back the width it had (Qt gave it a new one: the control bar then
+            # changed between two rows and one row after a fullscreen round trip).
+            self.splitter.setSizes(self._pre_fs_split)
         self.fs_close_button.hide()
         self._update_fs_button()
         if self._bar_mode:
@@ -3543,7 +3569,7 @@ class MediaWindow(QMainWindow):
                 w = max(self.splitter.width(), 600)
                 sizes = self.splitter.sizes()
                 if len(sizes) == 2 and sizes[1] < 200:
-                    self.splitter.setSizes([int(w * 0.68), int(w * 0.32)])
+                    self.splitter.setSizes(playlist_split(w))
             else:
                 fw = QApplication.focusWidget()
                 if fw is not None and self.right_panel.isAncestorOf(fw):
@@ -3582,20 +3608,42 @@ class MediaWindow(QMainWindow):
             self.media_controls.set_status("playing" if playing else ("paused" if self.current_path else "stopped"))
 
     def _toggle_fullscreen(self):
+        # 8.6.1 (Windows): change the layout first and the window state once, in both directions. Before,
+        # leaving showed the TV-size bar across the whole width and the playlist pushed aside, and entering
+        # showed the normal layout blown up to the whole screen, each for a moment (seen on a TV PC).
+        # Linux keeps the 8.6.0 order: on GNOME Wayland the new order made the window come back one title
+        # bar (37 px) shorter and lower every time fullscreen ended (5 of 5; 8.6.0 0 of 11).
+        one_step = layout_first_fullscreen()
         if self._is_fullscreen:
+            if one_step:
+                self._is_fullscreen = False
+                self.setUpdatesEnabled(False)
+                try:
+                    self._exit_fullscreen_ui()
+                    self.fullscreen_title_label.hide()
+                    self.main_layout.setContentsMargins(0, 0, 0, 0)
+                    self._apply_tv_mode()
+                finally:
+                    self.setUpdatesEnabled(True)
             # One state change only: showNormal() straight followed by showMaximized() could leave
             # the window without its title bar on Windows.
             if self._pre_fs_maximized:
                 self.showMaximized()
             else:
                 self.showNormal()
-            self._is_fullscreen = False
-            self._exit_fullscreen_ui()
+            if not one_step:
+                self._is_fullscreen = False
+                self._exit_fullscreen_ui()
             if not self._pre_fs_maximized:
                 if self._pre_fs_geometry is not None:
                     self.setGeometry(self._pre_fs_geometry)
                 else:
                     self._size_to_screen()
+            if one_step:
+                # Lay out at the new size and choose the bar's one-/two-row form now, not one event later.
+                QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+                self._update_bar_mode()
+                QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
             QTimer.singleShot(250, self._check_window_frame)
             self._show_cursor()
             self.hide_timer.stop()
@@ -3604,9 +3652,19 @@ class MediaWindow(QMainWindow):
         else:
             self._pre_fs_maximized = self.isMaximized()
             self._pre_fs_geometry = None if self.isMaximized() else self.geometry()
-            self.showFullScreen()
-            self._is_fullscreen = True
-            self._enter_fullscreen_ui()
+            if one_step:
+                self._is_fullscreen = True
+                self.setUpdatesEnabled(False)
+                try:
+                    self._enter_fullscreen_ui()
+                    self._apply_tv_mode()
+                finally:
+                    self.setUpdatesEnabled(True)
+                self.showFullScreen()
+            else:
+                self.showFullScreen()
+                self._is_fullscreen = True
+                self._enter_fullscreen_ui()
             self._fs_drawer_wanted = False
             if self.current_path:
                 self._set_fs_title(Path(self.current_path).name)
@@ -3635,14 +3693,18 @@ class MediaWindow(QMainWindow):
     def _apply_tv_mode(self):
         """Bigger start screen in fullscreen on a TV or big screen (Settings > Large start screen)."""
         try:
-            h = self.screen().geometry().height()
+            screen = self.screen()
+            h = screen.geometry().height()
+            size = screen.physicalSize()
+            diag = screen_diagonal_inches(size.width(), size.height())   # 8.6.1: a monitor or a TV?
+            wide = is_ultrawide(size.width(), size.height())
         except (AttributeError, RuntimeError):
-            h = 0
+            h, diag, wide = 0, None, False
         self.welcome_widget.set_tv_scale(tv_scale(self.settings.get("large_buttons", "auto"),
-                                                  self._is_fullscreen, h))
+                                                  self._is_fullscreen, h, diag, wide))
         # 8.5.0: the fullscreen control bar and playlist drawer grow too (at most 2x, so the bar still
         # fits). Only in fullscreen: the normal window keeps its sizes even with "Always big".
-        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h)) if self._is_fullscreen else 1.0
+        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h, diag, wide)) if self._is_fullscreen else 1.0
         self._apply_fs_scale(f)
 
     def _apply_fs_scale(self, f):

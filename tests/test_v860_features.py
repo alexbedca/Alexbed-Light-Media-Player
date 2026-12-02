@@ -435,3 +435,105 @@ def test_a_cue_naming_album_wav_finds_album_flac(tmp_path):
     assert cue_audio_file(str(tmp_path / "album.cue")).endswith("album.flac")
     (tmp_path / "album.mp3").write_bytes(b"x")                   # two could fit: none is used
     assert cue_audio_file(str(tmp_path / "album.cue")) is None
+
+
+# ------------------------------------------------------------------ 8.6.1: leaving fullscreen in one step
+
+@qt
+def test_leaving_fullscreen_shows_the_normal_layout_at_once(win, monkeypatch, qapp):  # noqa: F811
+    # Before 8.6.1 the normal window first showed the TV-size bar (2x) across the whole width and the
+    # playlist pushed aside, and only fixed that a moment later: a visible jump on a TV with a long list.
+    from almp import ui
+    monkeypatch.setattr(ui, "layout_first_fullscreen", lambda platform=None: True)   # the Windows order
+    _video(win, monkeypatch)
+    win.settings["large_buttons"] = "always"
+    win.set_playlist_panel(True)
+    qapp.processEvents()
+    normal_play_width = win.play_button.width()
+    win._toggle_fullscreen()
+    qapp.processEvents()
+    assert win._fs_scale > 1.0
+    win._toggle_fullscreen()                     # no processEvents: this is what the first paint shows
+    assert win._fs_scale == 1.0 and not win._is_fullscreen
+    assert win.control_panel_widget.parent() is not win            # back in the window, not the overlay
+    assert win.play_button.minimumWidth() <= normal_play_width
+    assert win.play_button.width() == normal_play_width
+    assert win.right_panel.isVisibleTo(win)
+
+
+# ------------------------------------------------------------------ 8.6.1: TV size by the screen's real size
+
+def test_screen_diagonal_from_the_reported_size():
+    from almp.logic import screen_diagonal_inches
+    assert round(screen_diagonal_inches(527, 296), 1) == 23.8           # Alexander's 24" monitors
+    assert round(screen_diagonal_inches(1210, 680)) == 55                # a 55" TV
+    assert screen_diagonal_inches(0, 0) is None                          # not reported
+    assert screen_diagonal_inches(160, 90) is None                       # only the shape (EDID 16:9)
+    assert screen_diagonal_inches(16, 9) is None
+    assert screen_diagonal_inches(5000, 3000) is None                    # not believable
+    assert screen_diagonal_inches("x", None) is None
+
+
+def test_automatic_tv_size_keeps_desk_monitors_normal():
+    from almp.logic import tv_scale
+    assert tv_scale("auto", True, 1080, 23.8) == 1.0                     # 24" monitor: normal size
+    assert tv_scale("auto", True, 1080, 31.5) == 1.0                     # a 32" monitor (reports ~31.5-32.2")
+    assert tv_scale("auto", True, 1080, 32.2) == 1.0
+    assert tv_scale("auto", True, 1080, 32.6) == 2.0                     # bigger: a TV, as in 8.5.0
+    assert 1.4 < tv_scale("auto", True, 768, 40.0) < 1.5                 # the pixel rule decides how big
+    assert tv_scale("auto", True, 1080, 43.0) == 2.0
+    assert tv_scale("auto", True, 1080, 55.0) == 2.0
+    assert tv_scale("auto", True, 1080, None) == 2.0                     # size unknown: as in 8.5.0
+    assert tv_scale("auto", False, 1080, 55.0) == 1.0                    # never in a normal window
+    assert tv_scale("always", True, 1080, 23.8) == 2.0                   # "Always big" still means it
+    assert tv_scale("never", True, 1080, 55.0) == 1.0
+
+
+def test_ultrawide_monitors_are_not_tvs():
+    from almp.logic import is_ultrawide, tv_scale
+    assert is_ultrawide(800, 335)            # 34" 21:9
+    assert is_ultrawide(1200, 335)           # 49" 32:9
+    assert not is_ultrawide(1210, 680)       # 55" 16:9 TV
+    assert not is_ultrawide(527, 296) and not is_ultrawide(0, 0) and not is_ultrawide(None, 1)
+    assert tv_scale("auto", True, 1440, 34.0, ultrawide=True) == 1.0
+    assert tv_scale("auto", True, 1080, 55.0, ultrawide=False) == 2.0
+
+
+@qt
+def test_fullscreen_on_a_24_inch_monitor_keeps_normal_controls(win, monkeypatch, qapp):  # noqa: F811
+    from PyQt6.QtCore import QSize
+    _video(win, monkeypatch)
+    screen = win.screen()
+    monkeypatch.setattr(type(screen), "physicalSize", lambda self: QSize(527, 296))
+    monkeypatch.setattr(type(screen), "geometry", lambda self: __import__("PyQt6.QtCore", fromlist=["QRect"]).QRect(0, 0, 1920, 1080))
+    win.settings["large_buttons"] = "auto"
+    win._is_fullscreen = True
+    win._apply_tv_mode()
+    assert win._fs_scale == 1.0
+    monkeypatch.setattr(type(screen), "physicalSize", lambda self: QSize(1210, 680))    # a 55" TV
+    win._apply_tv_mode()
+    assert win._fs_scale == 2.0
+    win._is_fullscreen = False
+    win._apply_tv_mode()
+
+
+# ------------------------------------------------------------------ 8.6.1: the playlist keeps its width
+
+def test_playlist_split():
+    from almp.ui import playlist_split
+    assert playlist_split(1200) == [900, 300]
+
+
+@qt
+def test_fullscreen_round_trip_keeps_the_playlist_width_and_bar_form(win, monkeypatch, qapp):  # noqa: F811
+    _video(win, monkeypatch)
+    win.set_playlist_panel(True)
+    win.splitter.setSizes([700, 400])                 # the user dragged it wider
+    qapp.processEvents()
+    before, mode = win.splitter.sizes(), win._bar_mode
+    win._toggle_fullscreen()
+    qapp.processEvents()
+    win._toggle_fullscreen()
+    qapp.processEvents()
+    assert win.splitter.sizes() == before
+    assert win._bar_mode == mode
