@@ -40,7 +40,7 @@ SETTINGS_VERSION = 2          # 1 = v8.0.x (no "settings_version" key), 2 = v8.1
 
 SCALE_CHOICES = [("Normal (100%)", 1.0), ("Large (125%)", 1.25), ("Extra large (150%)", 1.5), ("Huge (200%)", 2.0)]
 VIDEO_SIZE_CHOICES = [("Fit (whole picture)", "fit"), ("Fill (cropped)", "fill"), ("Stretch", "stretch")]
-LARGE_BUTTON_CHOICES = [("Automatic (big in fullscreen)", "auto"), ("Always big", "always"), ("Never", "never")]
+LARGE_BUTTON_CHOICES = [("Automatic (big on a TV in fullscreen)", "auto"), ("Always big", "always"), ("Never", "never")]
 SUBTITLE_SIZE_CHOICES = [("Small", 0.8), ("Normal", 1.0), ("Large", 1.3), ("Huge", 1.7)]
 LOG_MODE_CHOICES = [("Clear it when ALMP closes (kept only after an error)", "clear"),
                     ("Keep the last run", "keep"),

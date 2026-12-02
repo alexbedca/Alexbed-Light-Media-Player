@@ -101,6 +101,7 @@ from .logic import (
     remove_played_for_loop,
     remove_played_to_save,
     resume_start_for,
+    screen_diagonal_inches,
     sleep_fade_factor,
     sleep_minutes_left,
     speed_for_new_track,
@@ -3675,14 +3676,17 @@ class MediaWindow(QMainWindow):
     def _apply_tv_mode(self):
         """Bigger start screen in fullscreen on a TV or big screen (Settings > Large start screen)."""
         try:
-            h = self.screen().geometry().height()
+            screen = self.screen()
+            h = screen.geometry().height()
+            size = screen.physicalSize()
+            diag = screen_diagonal_inches(size.width(), size.height())   # 8.6.1: a monitor or a TV?
         except (AttributeError, RuntimeError):
-            h = 0
+            h, diag = 0, None
         self.welcome_widget.set_tv_scale(tv_scale(self.settings.get("large_buttons", "auto"),
-                                                  self._is_fullscreen, h))
+                                                  self._is_fullscreen, h, diag))
         # 8.5.0: the fullscreen control bar and playlist drawer grow too (at most 2x, so the bar still
         # fits). Only in fullscreen: the normal window keeps its sizes even with "Always big".
-        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h)) if self._is_fullscreen else 1.0
+        f = min(2.0, tv_scale(self.settings.get("large_buttons", "auto"), True, h, diag)) if self._is_fullscreen else 1.0
         self._apply_fs_scale(f)
 
     def _apply_fs_scale(self, f):

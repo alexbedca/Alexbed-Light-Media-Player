@@ -263,12 +263,36 @@ def fmt_time(seconds):
 LARGE_BUTTON_MODES = ("auto", "always", "never")
 
 
-def tv_scale(mode, fullscreen, screen_height_px):
+# 8.6.1: "Automatic" looks at how big the screen really is (the size the screen reports to the PC), so a
+# desk monitor you sit close to keeps normal-size controls and only a TV gets the big ones.
+TV_MONITOR_MAX_INCHES = 32.0      # under this: a desk monitor -> normal size in fullscreen
+TV_FULL_SIZE_INCHES = 43.0        # from this: a TV -> the full TV size (as in 8.5.0)
+TV_MIDDLE_SCALE = 1.5             # in between (32-42"): somewhat bigger
+SCREEN_SIZE_SANE_INCHES = (10.0, 150.0)   # outside this the reported size is not real (0, or the shape only)
+
+
+def screen_diagonal_inches(width_mm, height_mm):
+    """The diagonal the screen reports, in inches, or None when it is missing or not believable
+    (some TVs and projectors report 0, or only the shape, such as 16 x 9 mm or 160 x 90 mm)."""
+    try:
+        w, h = float(width_mm), float(height_mm)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    inches = (w * w + h * h) ** 0.5 / 25.4
+    low, high = SCREEN_SIZE_SANE_INCHES
+    return inches if low <= inches <= high else None
+
+
+def tv_scale(mode, fullscreen, screen_height_px, diagonal_inches=None):
     """How much bigger the start-screen text and buttons get in fullscreen (1.0 = normal size).
 
     * "never"  -> always 1.0
-    * "auto"   -> only in fullscreen; grows with the screen height (about 2x on a 1080p TV)
-    * "always" -> like auto, but also in a normal window, and at least 1.5x
+    * "auto"   -> only in fullscreen. 8.6.1: by the screen's real size when it reports one: under 32" (a desk
+                  monitor) normal size, 32-42" 1.5x, 43" and up (a TV) grows with the screen height (about 2x
+                  at 1080p). Without a believable size: grows with the screen height, as in 8.5.0.
+    * "always" -> grows with the screen height, also in a normal window, and at least 1.5x
     The screen height is the logical height Qt reports, so ALMP's own interface size is already included."""
     if mode not in LARGE_BUTTON_MODES:
         mode = "auto"
@@ -283,7 +307,14 @@ def tv_scale(mode, fullscreen, screen_height_px):
     f = max(1.0, min(3.0, h / 540.0))
     if mode == "always":
         return max(1.5, f)
-    return f if fullscreen else 1.0
+    if not fullscreen:
+        return 1.0
+    if diagonal_inches is not None:
+        if diagonal_inches < TV_MONITOR_MAX_INCHES:
+            return 1.0
+        if diagonal_inches < TV_FULL_SIZE_INCHES:
+            return min(f, TV_MIDDLE_SCALE)
+    return f
 
 
 def back_action(fullscreen, drawer_open):

@@ -459,3 +459,48 @@ def test_leaving_fullscreen_shows_the_normal_layout_at_once(win, monkeypatch, qa
     assert win.play_button.minimumWidth() <= normal_play_width
     assert win.play_button.width() == normal_play_width
     assert win.right_panel.isVisibleTo(win)
+
+
+# ------------------------------------------------------------------ 8.6.1: TV size by the screen's real size
+
+def test_screen_diagonal_from_the_reported_size():
+    from almp.logic import screen_diagonal_inches
+    assert round(screen_diagonal_inches(527, 296), 1) == 23.8           # Alexander's 24" monitors
+    assert round(screen_diagonal_inches(1210, 680)) == 55                # a 55" TV
+    assert screen_diagonal_inches(0, 0) is None                          # not reported
+    assert screen_diagonal_inches(160, 90) is None                       # only the shape (EDID 16:9)
+    assert screen_diagonal_inches(16, 9) is None
+    assert screen_diagonal_inches(5000, 3000) is None                    # not believable
+    assert screen_diagonal_inches("x", None) is None
+
+
+def test_automatic_tv_size_keeps_desk_monitors_normal():
+    from almp.logic import tv_scale
+    assert tv_scale("auto", True, 1080, 23.8) == 1.0                     # 24" monitor: normal size
+    assert tv_scale("auto", True, 1080, 31.9) == 1.0
+    assert tv_scale("auto", True, 1080, 32.0) == 1.5                     # 32-42": a bit bigger
+    assert tv_scale("auto", True, 768, 40.0) < 1.5                       # never more than the pixel rule gives
+    assert tv_scale("auto", True, 1080, 43.0) == 2.0                     # a TV: as in 8.5.0
+    assert tv_scale("auto", True, 1080, 55.0) == 2.0
+    assert tv_scale("auto", True, 1080, None) == 2.0                     # size unknown: as in 8.5.0
+    assert tv_scale("auto", False, 1080, 55.0) == 1.0                    # never in a normal window
+    assert tv_scale("always", True, 1080, 23.8) == 2.0                   # "Always big" still means it
+    assert tv_scale("never", True, 1080, 55.0) == 1.0
+
+
+@qt
+def test_fullscreen_on_a_24_inch_monitor_keeps_normal_controls(win, monkeypatch, qapp):  # noqa: F811
+    from PyQt6.QtCore import QSize
+    _video(win, monkeypatch)
+    screen = win.screen()
+    monkeypatch.setattr(type(screen), "physicalSize", lambda self: QSize(527, 296))
+    monkeypatch.setattr(type(screen), "geometry", lambda self: __import__("PyQt6.QtCore", fromlist=["QRect"]).QRect(0, 0, 1920, 1080))
+    win.settings["large_buttons"] = "auto"
+    win._is_fullscreen = True
+    win._apply_tv_mode()
+    assert win._fs_scale == 1.0
+    monkeypatch.setattr(type(screen), "physicalSize", lambda self: QSize(1210, 680))    # a 55" TV
+    win._apply_tv_mode()
+    assert win._fs_scale == 2.0
+    win._is_fullscreen = False
+    win._apply_tv_mode()
