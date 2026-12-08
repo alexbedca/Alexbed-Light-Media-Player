@@ -185,6 +185,32 @@ def keep_display_on():
         return False
 
 
+def window_hidden(hwnd):
+    """8.6.3/8.7.0: True when Windows has the window `hwnd` hidden (IsWindowVisible is false)."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        return not ctypes.windll.user32.IsWindowVisible(wintypes.HWND(hwnd))
+    except Exception:          # noqa: BLE001
+        return False
+
+
+def window_offset_in(hwnd, parent_hwnd):
+    """8.6.3/8.7.0: (x, y, width, height) in physical pixels of window `hwnd` relative to `parent_hwnd`,
+    as Windows has it (GetWindowRect), or None when not known (other systems, or a call failed)."""
+    if sys.platform != "win32" or not hwnd or not parent_hwnd:
+        return None
+    try:
+        u = ctypes.windll.user32
+        rc, rp = wintypes.RECT(), wintypes.RECT()
+        if not (u.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rc))
+                and u.GetWindowRect(wintypes.HWND(parent_hwnd), ctypes.byref(rp))):
+            return None
+        return (rc.left - rp.left, rc.top - rp.top, rc.right - rc.left, rc.bottom - rc.top)
+    except Exception:          # noqa: BLE001
+        return None
+
+
 def restore_window_frame(hwnd):
     """Put the title bar back if Windows lost it. True when something had to be repaired."""
     if sys.platform != "win32" or not hwnd:

@@ -855,19 +855,24 @@ def test_fullscreen_panels_always_come_back_on_mouse_move(qapp, window):
         qapp.processEvents()
         assert _overlays_in_place(w) and w._fs_drawer_wanted
         # Qt thinks all is fine but the drawer's own window is elsewhere: the next mouse move rebuilds it.
+        ov = w.fs_overlay                          # 8.7.0: the overlay object owns the repairs
         calls = []
-        real = w._native_misplaced
-        w._native_misplaced = lambda x: (calls.append(x) or (x is w.right_panel and len(calls) <= 2))
-        w._fs_place_checked_at = 0
+        real = ov.native_misplaced
+        ov.native_misplaced = lambda x: (calls.append(x) or (x is w.right_panel and len(calls) <= 2))
+        ov.place_checked_at = 0
         rebuilt = []
-        real_rebuild = w._rebuild_fs_overlays
-        w._rebuild_fs_overlays = lambda: (rebuilt.append(1), real_rebuild())
+        real_rebuild = ov.rebuild
+        ov.rebuild = lambda: (rebuilt.append(1), real_rebuild())
+        before = ov.repairs["misplaced"]
         w._on_fs_activity()
         qapp.processEvents()
-        w._native_misplaced = real
-        w._rebuild_fs_overlays = real_rebuild
-        assert rebuilt
-        assert _overlays_in_place(w) and w._fs_drawer_wanted
+        ov.native_misplaced = real
+        ov.rebuild = real_rebuild
+        assert rebuilt and ov.repairs["misplaced"] == before + 1
+        assert _overlays_in_place(w) and w._fs_drawer_wanted and ov.state == "shown"
+        # the repair counter is written to the log once at close
+        assert ov.repairs["display_change"] >= 1 and ov.repairs["not_in_place"] >= 1
+        assert "rebuilt after a display change" in ov.summary()
     finally:
         w._toggle_fullscreen()
 
@@ -998,3 +1003,24 @@ def test_delete_keys_work_from_anywhere_in_the_window(qapp, window, tmp_path, mo
         assert asked == ["Delete File"] and sent == [] and len(w.store) == 2
     finally:
         w._toggle_fullscreen()
+
+
+def test_fullscreen_overlay_state_is_declared(qapp, window):
+    # 8.7.0: one declared state for the fullscreen bar and drawer: off -> hidden -> shown -> hidden -> off
+    w = window
+    ov = w.fs_overlay
+    assert ov.state == "off" and ov.summary() == ""           # never in fullscreen: no log line at close
+    w.show()
+    w._toggle_fullscreen()
+    try:
+        qapp.processEvents()
+        assert ov.state in ("hidden", "shown") and ov.used
+        w._on_fs_activity()
+        assert ov.state == "shown" and w.control_panel_widget.isVisible()
+        ov.hide()              # what _hide_fullscreen_overlays does once the mouse rests off the controls
+        assert ov.state == "hidden" and w.control_panel_widget.isHidden()
+        assert ov.summary().startswith("Fullscreen overlay repairs this run: ")
+    finally:
+        w._toggle_fullscreen()
+    qapp.processEvents()
+    assert ov.state == "off" and w.control_panel_widget.parent() is not w

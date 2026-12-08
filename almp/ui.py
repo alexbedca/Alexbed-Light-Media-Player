@@ -61,6 +61,7 @@ from . import APP_TITLE, __version__, winidentity
 from . import platform_linux as pl
 from . import platform_win as pw
 from .dialogs import AboutDialog, HelpDialog, SettingsDialog, describe_engine
+from .fullscreen import FullscreenOverlay
 from .logic import (
     LARGE_BUTTON_MODES,
     LOOP_ALL,
@@ -293,7 +294,7 @@ class MediaWindow(QMainWindow):
         self._deband_for = None          # 8.6.0: the video the Deband setting was applied to
         self._deband_blocked = False     # turned off for this file because frames were dropped
         self._deband_watch = None        # same rule as the sharpening watch
-        self._fs_drawer_wanted = False
+        self.fs_overlay = FullscreenOverlay(self)     # 8.7.0: bar + drawer in fullscreen, with one state
         self._panel_wanted = True        # playlist panel in the normal window (P / playlist button)
         self._panel_auto_hidden = False  # hidden because ALMP was opened with one file: comes back at 2+
         self._fs_key_time = 0.0          # last key pressed in the fullscreen playlist drawer
@@ -3483,54 +3484,24 @@ class MediaWindow(QMainWindow):
         super().mouseMoveEvent(event)
 
     # ------------------------------------------------------------------ fullscreen
+    # 8.7.0: the fullscreen bar and drawer live in FullscreenOverlay (almp/fullscreen.py); these names stay
+    # as thin forwarders for the rest of the window, the tests and tools/linux_smoke.py.
+    @property
+    def _fs_drawer_wanted(self):
+        return self.fs_overlay.drawer_wanted
+
+    @_fs_drawer_wanted.setter
+    def _fs_drawer_wanted(self, value):
+        self.fs_overlay.drawer_wanted = bool(value)
+
     def _enter_fullscreen_ui(self):
-        bar = self.control_panel_widget
-        if bar.parent() is self:
-            return
-        sizes = self.splitter.sizes()
-        self._pre_fs_split = sizes if len(sizes) == 2 and sizes[1] > 0 else None
-        self.left_layout.removeWidget(bar)
-        bar.setParent(self)
-        bar.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        bar.hide()
-        self.right_panel.setParent(self)
-        self.right_panel.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        self.right_panel.hide()
-        self.playlist_toggle_button.show()
-        self.fs_close_button.show()
-        self._update_fs_button()
-        if self._bar_mode:
-            self._apply_bar_mode(self._bar_mode)       # room for the three fullscreen buttons
+        self.fs_overlay.enter_ui()
 
     def _exit_fullscreen_ui(self):
-        bar = self.control_panel_widget
-        if bar.parent() is not self:
-            return
-        self.left_layout.addWidget(bar)
-        bar.show()
-        self.splitter.addWidget(self.right_panel)
-        self.right_panel.setVisible(self._panel_wanted)
-        if self._panel_wanted and self._pre_fs_split:
-            # 8.6.1: the playlist gets back the width it had (Qt gave it a new one: the control bar then
-            # changed between two rows and one row after a fullscreen round trip).
-            self.splitter.setSizes(self._pre_fs_split)
-        self.fs_close_button.hide()
-        self._update_fs_button()
-        if self._bar_mode:
-            self._apply_bar_mode(self._bar_mode)
+        self.fs_overlay.exit_ui()
 
     def _layout_overlay(self):
-        bar = self.control_panel_widget
-        if bar.parent() is not self:
-            return
-        W, H = self.width(), self.height()
-        dw = self._drawer_width()
-        h = bar.sizeHint().height()
-        bar.setGeometry(0, max(0, H - h), max(300, W - dw), h)
-        if dw:
-            self.right_panel.setGeometry(W - dw, 0, dw, H)
-            self.right_panel.raise_()
-        bar.raise_()
+        self.fs_overlay.layout()
 
     def _on_screen_added(self, scr):
         scr.geometryChanged.connect(lambda _g: self._display_timer.start())
@@ -3538,139 +3509,10 @@ class MediaWindow(QMainWindow):
         self._display_timer.start()
 
     def _after_display_change(self):
-        if not self._is_fullscreen or self.control_panel_widget.parent() is not self:
-            return
-        log.info("Display changed while in fullscreen (%dx%d); controls are shown fresh on the next mouse move",
-                 self.width(), self.height())
-        # 8.6.3 (TV PC log, 2026-12-04): after the receiver re-synced the picture (1600x900 -> 853x640 and
-        # back), the drawer's own window stayed off its place while Qt thought all was fine; leaving and
-        # entering fullscreen fixed it. Do that rebuild here.
-        self._rebuild_fs_overlays()
-        self.control_panel_widget.hide()
-        self.right_panel.hide()
-        self.fullscreen_title_label.hide()
-        self._layout_overlay()
-
-    def _rebuild_fs_overlays(self):
-        """Put the control bar and the drawer back as leaving and entering fullscreen does, keeping the drawer
-        open or closed as the user left it. Their geometry is set to a dummy first, so the next layout
-        really moves their own windows (Qt skips a move to the place it thinks they already are)."""
-        if not self._is_fullscreen or self.control_panel_widget.parent() is not self:
-            return
-        wanted = self._fs_drawer_wanted
-        self.setUpdatesEnabled(False)
-        try:
-            self._exit_fullscreen_ui()
-            self._enter_fullscreen_ui()
-            for w in (self.control_panel_widget, self.right_panel):
-                g = w.geometry()
-                w.setGeometry(g.x() - 1, g.y() - 1, g.width() + 1, g.height() + 1)
-        finally:
-            self.setUpdatesEnabled(True)
-        self._fs_drawer_wanted = wanted
-
-    def _native_misplaced(self, w):
-        """Windows: True when the widget's own window is not where Qt has it (seen after a display change)."""
-        if sys.platform != "win32" or not w.isVisible() or not self.isVisible():
-            return False
-        try:
-            import ctypes
-            from ctypes import wintypes
-            u = ctypes.windll.user32
-            rc, rp = wintypes.RECT(), wintypes.RECT()
-            if not (u.GetWindowRect(int(w.winId()), ctypes.byref(rc))
-                    and u.GetWindowRect(int(self.winId()), ctypes.byref(rp))):
-                return False
-            dpr = self.devicePixelRatioF()
-            g = w.geometry()
-            want = (g.x() * dpr, g.y() * dpr, g.width() * dpr, g.height() * dpr)
-            got = (rc.left - rp.left, rc.top - rp.top, rc.right - rc.left, rc.bottom - rc.top)
-            return any(abs(a - b) > 2 + dpr for a, b in zip(want, got, strict=True))
-        except Exception:          # noqa: BLE001
-            return False
-
-    @staticmethod
-    def _native_hidden(w):
-        """Windows: True when Qt thinks the widget is shown but its own window is hidden by Windows."""
-        if sys.platform != "win32" or not w.isVisible():
-            return False
-        try:
-            import ctypes
-            return not ctypes.windll.user32.IsWindowVisible(int(w.winId()))
-        except Exception:          # noqa: BLE001
-            return False
-
-    def _overlay_geometry_ok(self):
-        """True when the control bar sits on the bottom edge and the drawer (if shown) on the right edge."""
-        bar, W, H = self.control_panel_widget, self.width(), self.height()
-        g = bar.geometry()
-        dw = self._drawer_width()
-        if g.height() <= 0 or g.bottom() + 1 != H or g.width() != max(300, W - dw):
-            return False
-        if dw:
-            d = self.right_panel.geometry()
-            if d.width() != dw or d.right() + 1 != W or d.height() != H:
-                return False
-        return True
+        self.fs_overlay.after_display_change()
 
     def _show_fs_overlays(self):
-        bar = self.control_panel_widget
-        if self._is_fullscreen and (bar.parent() is not self or self.right_panel.parent() is not self):
-            # 8.6.3: something put the bar or the drawer back into the window layout while in fullscreen:
-            # they could then never be shown again until fullscreen was left (seen on a TV PC).
-            log.warning("Fullscreen controls were not in place (bar %s, drawer %s); repaired",
-                        bar.parent() is self, self.right_panel.parent() is self)
-            if bar.parent() is not self:
-                self._enter_fullscreen_ui()
-            else:
-                self.right_panel.setParent(self)
-                self.right_panel.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        if bar.parent() is not self:
-            return
-        wanted = self._fs_drawer_wanted
-        newly = (not bar.isVisible()) or (wanted != self.right_panel.isVisible())
-        if wanted:
-            self.right_panel.show()
-        else:
-            self.right_panel.hide()
-        bar.show()
-        stale = [w for w in (bar, self.right_panel) if self._native_hidden(w)]
-        if stale:
-            log.warning("Fullscreen controls were hidden by Windows (%s); shown again",
-                        ", ".join("bar" if w is bar else "playlist" for w in stale))
-            for w in stale:
-                w.hide()
-                w.show()
-        if (not newly and not getattr(self, "_fs_rebuilding", False)
-                and time.monotonic() - getattr(self, "_fs_place_checked_at", 0.0) > 0.5):
-            # 8.6.3: rebuild them when their own windows are not where Qt has them (at most twice a second).
-            self._fs_place_checked_at = time.monotonic()
-            off = [w for w in (bar, self.right_panel) if self._native_misplaced(w)]
-            if off:
-                log.warning("Fullscreen controls were off their place on screen (%s); rebuilt",
-                            ", ".join("bar" if w is bar else "playlist" for w in off))
-                self._fs_rebuilding = True
-                try:
-                    self._rebuild_fs_overlays()
-                    self._show_fs_overlays()
-                finally:
-                    self._fs_rebuilding = False
-                return
-        if newly or stale or not self._overlay_geometry_ok():
-            if not newly:
-                log.info("Fullscreen controls were out of place; laid out again")
-            self._layout_overlay()             # also raises both above the video
-            QTimer.singleShot(0, self._layout_fs_title)
-            self._fs_raised_at = time.monotonic()
-        elif time.monotonic() - getattr(self, "_fs_raised_at", 0.0) > 0.5:
-            # 8.6.3: keep both on top of the video picture (at most twice a second while the mouse moves).
-            if self.right_panel.isVisible():
-                self.right_panel.raise_()
-            bar.raise_()
-            self._fs_raised_at = time.monotonic()
-        if not bar.isVisible() or (wanted and not self.right_panel.isVisible()):
-            log.warning("Fullscreen controls did not appear (bar %s, drawer %s, drawer wanted %s)",
-                        bar.isVisible(), self.right_panel.isVisible(), wanted)
+        self.fs_overlay.show()
 
     def _keep_screen_on_if_paused(self):
         if not self._is_fullscreen or not self.player:
@@ -3730,9 +3572,7 @@ class MediaWindow(QMainWindow):
                 self.hide_timer.start()
                 return
         self._hide_cursor()
-        if self.control_panel_widget.parent() is self:
-            self.control_panel_widget.hide()
-            self.right_panel.hide()
+        self.fs_overlay.hide()
         self.fullscreen_title_label.hide()
         self.hide_timer.stop()
         self.video.setFocus()
@@ -4555,6 +4395,9 @@ class MediaWindow(QMainWindow):
         if self.media_controls is not None:
             self.media_controls.stop()
         self.track_info.close()          # also deletes the cover pictures made for the desktop's panel
+        summary = self.fs_overlay.summary()
+        if summary:
+            log.info(summary)            # 8.7.0: shows on a TV PC whether the fullscreen repairs are still needed
         if self.player:
             try:
                 self.player.terminate()
