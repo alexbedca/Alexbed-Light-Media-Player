@@ -483,8 +483,9 @@ def test_window_uses_mpris_on_linux(win, monkeypatch):  # noqa: F811
         win.media_controls.stop()
         win.media_controls = None
     monkeypatch.setattr(ui.sys, "platform", "linux")
-    monkeypatch.setattr(ui, "LinuxMediaControls", FakeMPRIS)
-    monkeypatch.setattr(ui, "previous_start_crashed", lambda: pytest.fail("Windows-only check ran"))
+    from almp import win_mediacontrols                   # 8.7.0: the media controls part of the window
+    monkeypatch.setattr(win_mediacontrols, "LinuxMediaControls", FakeMPRIS)
+    monkeypatch.setattr(win_mediacontrols, "previous_start_crashed", lambda: pytest.fail("Windows-only check ran"))
     win.settings["media_controls"] = True
     win._media_controls_note = ""
     win._start_media_controls()
