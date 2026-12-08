@@ -21,7 +21,7 @@ and no accounts, ads or tracking.
 
 **New in 8.6.3 (Windows):** the Windows media pop-up and volume mixer now show "Alexbed Light Media Player" instead of "Unknown app" / "mpv" (through a Start-menu entry you can turn off in Settings), fullscreen controls and the playlist always come back after a TV or receiver re-syncs, the fullscreen playlist is remembered, the screen stays on while paused in fullscreen, and Delete / Shift+Delete work from anywhere, also over the video. The Linux version stays on 8.6.2. See the [release notes](docs/release-notes/v8.6.3.md).
 
-![ALMP 8.6.2 playing a video, with the playlist](images/screenshot-v8.6.2-window.png)
+![ALMP 8.6.3 playing a video, with the playlist](images/screenshot-v8.6.3-window.png)
 
 **New in 8.6.1:** leaving fullscreen no longer jumps (the TV-size bar and a long playlist showed in the wrong place for a moment). See the [release notes](docs/release-notes/v8.6.1.md).
 
