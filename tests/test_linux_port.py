@@ -483,7 +483,7 @@ def test_window_uses_mpris_on_linux(win, monkeypatch):  # noqa: F811
         win.media_controls.stop()
         win.media_controls = None
     monkeypatch.setattr(ui.sys, "platform", "linux")
-    from almp import win_mediacontrols                   # 8.7.0: the media controls part of the window
+    from almp import win_mediacontrols  # 8.7.0: the media controls part of the window
     monkeypatch.setattr(win_mediacontrols, "LinuxMediaControls", FakeMPRIS)
     monkeypatch.setattr(win_mediacontrols, "previous_start_crashed", lambda: pytest.fail("Windows-only check ran"))
     win.settings["media_controls"] = True
@@ -932,7 +932,10 @@ def test_exclusive_output_choice_and_busy_fallback(win, monkeypatch):  # noqa: F
     monkeypatch.setattr(win, "can_register_with_desktop", lambda: False)
     monkeypatch.setattr(win, "desktop_entry_installed", lambda: False)
     props, commands = {}, []
-    monkeypatch.setattr(ui, "set_prop", lambda player, k, v: props.__setitem__(k, v) or True)
+    fake_set = lambda player, k, v: props.__setitem__(k, v) or True  # noqa: E731
+    monkeypatch.setattr(ui, "set_prop", fake_set)
+    from almp import win_audio  # 8.7.0: the sound part of the window
+    monkeypatch.setattr(win_audio, "set_prop", fake_set)
     monkeypatch.setattr(win.player, "command", lambda *a: commands.append(a), raising=False)
     monkeypatch.setattr(win.player, "audio_device_list",
                         [{"name": "pipewire"}, {"name": "alsa/hdmi:CARD=PCH,DEV=0", "description": "TV (HDMI)"}],

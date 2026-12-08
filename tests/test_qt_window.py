@@ -754,8 +754,8 @@ def test_replaygain_follows_album_order(window, qapp, tmp_path, monkeypatch):
     window.shuffle_checkbox.setChecked(True)
     window.play_index(0)
     assert window.player.props["replaygain"] == "track"      # shuffle: tracks of many albums
-    from almp import ui
-    monkeypatch.setattr(ui, "EXCLUSIVE_AUDIO_SUPPORTED", True)   # Windows behaviour
+    from almp import win_audio  # 8.7.0: the sound part of the window
+    monkeypatch.setattr(win_audio, "EXCLUSIVE_AUDIO_SUPPORTED", True)   # Windows behaviour
     window.set_audio_exclusive(True)
     assert window.player.props["replaygain"] == "no"         # bit-perfect stays untouched
     window.set_audio_exclusive(False)
