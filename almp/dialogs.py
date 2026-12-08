@@ -91,7 +91,7 @@ KEYBOARD_ROWS = [
     ("Ctrl+O / Ctrl+Shift+O", "Add files / add a folder"),
     ("Ctrl+,", "Settings"),
     ("Enter", "Play the selected playlist item"),
-    ("Delete / Shift+Delete", "Remove from the list / delete the file (asks first)"),
+    ("Delete / Shift+Delete", "Remove from the list / delete the file (asks first): the selected items, or the one playing; works anywhere, also in fullscreen"),
     ("Ctrl+click / Shift+click", "Select several items in the playlist (then Delete or Shift+Delete)"),
     ("Menu key or right-click", "More choices for the selected item (Play next, Show in folder...)"),
     ("Tab / Shift+Tab", "Move between buttons; Space presses the button that has the yellow frame"),
@@ -420,6 +420,14 @@ class SettingsDialog(QDialog):
             self.folder_verb.setChecked(win.folder_verb_installed())
             self.folder_verb.toggled.connect(self._folder_verb_toggled)
             lay.addWidget(self.folder_verb)
+            self.start_menu = QCheckBox("Add ALMP to the Start menu (Windows then shows ALMP's name in its "
+                                        "media pop-up instead of \"Unknown app\")")
+            self.start_menu.setToolTip("Adds the shortcut \"Alexbed Light Media Player\" to your Start menu. "
+                                       "Taskbar pins are not changed.")
+            self.start_menu.setEnabled(can_reg)
+            self.start_menu.setChecked(win.start_menu_entry_installed())
+            self.start_menu.toggled.connect(self._start_menu_toggled)
+            lay.addWidget(self.start_menu)
             if not can_reg:
                 lay.addWidget(_note("These Windows options work in ALMP.exe on Windows only."))
             else:
@@ -789,6 +797,12 @@ class SettingsDialog(QDialog):
     def _log_mode_changed(self, mode):
         self.win.set_log_mode(mode)
         self.log_note.setText(LOG_MODE_NOTES.get(mode, ""))
+
+    def _start_menu_toggled(self, on):
+        if not self.win.set_start_menu_entry(on):
+            self.start_menu.blockSignals(True)
+            self.start_menu.setChecked(not on)
+            self.start_menu.blockSignals(False)
 
     def _folder_verb_toggled(self, on):
         ok = self.win.set_folder_verb(on)

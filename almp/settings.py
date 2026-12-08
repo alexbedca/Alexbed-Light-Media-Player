@@ -86,6 +86,9 @@ DEFAULTS = {
     "follow_system_contrast": True,  # v8.5.0: Windows Contrast theme on -> ALMP's high contrast too
     "deband": False,               # v8.6.0: mpv deband (stripes in dark scenes); off by itself when frames drop
     "time_display": "elapsed",     # v8.6.0: click the time: elapsed / remaining (remembered)
+    "start_menu_entry": True,      # v8.6.3: Start-menu shortcut (Windows shows ALMP's name in its media
+                                   # pop-up); False once the user unticks it, then it is never added again
+    "fs_playlist_open": False,     # v8.6.3: the fullscreen playlist opens again as the user last left it
 }
 
 
@@ -219,7 +222,8 @@ def effective_settings(raw):
     out = dict(DEFAULTS)
     for key in ("shuffle", "remove_played", "high_contrast", "keep_speed", "normalize_volume",
                 "volume_boost", "subtitle_background", "media_controls", "resume_long_files", "sleep_fade",
-                "play_fullscreen", "show_subtitles", "gapless", "audio_exclusive", "user_shaders"):
+                "play_fullscreen", "show_subtitles", "gapless", "audio_exclusive", "user_shaders",
+                "start_menu_entry", "fs_playlist_open"):
         out[key] = _as_bool(raw.get(key, DEFAULTS[key]), DEFAULTS[key])
     max_volume = 150 if out["volume_boost"] else 100
     try:

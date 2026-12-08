@@ -171,6 +171,20 @@ WS_FRAME_BITS = 0x00CF0000          # WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | 
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED = 0x1, 0x2, 0x4, 0x10, 0x20
 
 
+ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x1, 0x2
+
+
+def keep_display_on():
+    """Reset Windows' "turn off my screen" and sleep timers once (call it every 30 s or so).
+    8.6.3: mpv keeps the screen on only while playing; paused in fullscreen the TV went off."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.kernel32.SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED))
+    except Exception:          # noqa: BLE001
+        return False
+
+
 def restore_window_frame(hwnd):
     """Put the title bar back if Windows lost it. True when something had to be repaired."""
     if sys.platform != "win32" or not hwnd:

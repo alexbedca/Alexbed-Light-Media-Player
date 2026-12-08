@@ -253,6 +253,8 @@ def main(argv=None):
 
     # v8.2.8: no explicit AppUserModelID. Windows groups ALMP's window with its taskbar pin by ALMP.exe's
     # path; an own ID made a pin of ALMP.exe (or its shortcut) show a second taskbar button when playing.
+    # 8.6.3: the name in the Windows media pop-up comes from an optional Start-menu shortcut instead
+    # (winidentity.py, Settings > Windows), which keeps this taskbar grouping.
 
     settings = effective_settings(load_settings())
     scale = 1.0

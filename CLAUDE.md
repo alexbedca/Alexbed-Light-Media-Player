@@ -96,6 +96,11 @@ One repo, one version: every release carries `ALMP-vX.Y.Z-Portable.zip` (Windows
   but moves the same 6.4 s into every start-up, so it was rejected. Show such text through `screen_text`.
 - **Taskbar (8.2.8):** never set an explicit AppUserModelID again: a pin of ALMP.exe then never matches the
   window and Windows shows two buttons. Restarting Explorer can drop a pin made by dragging a shortcut.
+- **Media pop-up name (8.6.3):** "Unknown app" comes from having no Start-menu entry, not from the missing
+  ID. A plain Start-menu shortcut to ALMP.exe (no ID) shows "Alexbed Light Media Player" + icon with one
+  taskbar button (tested 2026-12-02). winidentity.py; ON by default (Alexander, 2026-12-02), not added on
+  USB sticks/CDs, unticking saves start_menu_entry=false so it is never re-added. Fixed-ID ideas from ChatGPT/Grok/Gemini (own ID + pin rewrite, HKCU AppUserModelId
+  DisplayName, sparse MSIX) were not needed.
 - **ReplayGain is Off by default (8.2.7):** in Alexander's library only 9 of 182 folders have real tags;
   with it on, those albums just played quieter. Picture sharpening: FSRCNNX costs a one-off ~3 s shader
   preparation (56 dropped frames) on the GTX 960, then 0 drops; the drop check ignores the first 1.5 s.

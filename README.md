@@ -17,11 +17,11 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.6.2 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.6.3 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
 
-**New in 8.6.2:** on a TV the whole app is bigger from the start (*Interface size: Automatic*, the new default): playlist, buttons, text and Settings at 150%, not only in fullscreen. Monitors and laptops look as before. See the [release notes](docs/release-notes/v8.6.2.md).
+**New in 8.6.3 (Windows):** the Windows media pop-up and volume mixer now show "Alexbed Light Media Player" instead of "Unknown app" / "mpv" (through a Start-menu entry you can turn off in Settings), fullscreen controls and the playlist always come back after a TV or receiver re-syncs, the fullscreen playlist is remembered, the screen stays on while paused in fullscreen, and Delete / Shift+Delete work from anywhere, also over the video. The Linux version stays on 8.6.2. See the [release notes](docs/release-notes/v8.6.3.md).
 
-![ALMP 8.6.2 playing a video, with the playlist](images/screenshot-v8.6.2-window.png)
+![ALMP 8.6.3 playing a video, with the playlist](images/screenshot-v8.6.3-window.png)
 
 **New in 8.6.1:** leaving fullscreen no longer jumps (the TV-size bar and a long playlist showed in the wrong place for a moment). See the [release notes](docs/release-notes/v8.6.1.md).
 
@@ -166,8 +166,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.6.2-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.6.2-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.6.3-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.6.3-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 
@@ -239,7 +239,7 @@ Check the download first: `sha256sum -c ALMP-vX.Y.Z-Linux-x86_64.tar.gz.sha256.t
 | Ctrl+S | Save the playlist (only the shown items when a search or filter is on) |
 | Ctrl+, | Settings |
 | Enter | Play the selected playlist item |
-| Delete / Shift+Delete | Remove from the list / delete the file (asks first) |
+| Delete / Shift+Delete | Remove from the list / delete the file (asks first): the selected items, or the one playing if none is selected. Works anywhere in the window, also in fullscreen (in the Search box Delete edits the text) |
 | Ctrl+click, Shift+click, Ctrl+A | Select several playlist items (then Delete, Shift+Delete or right-click) |
 | Menu key, Shift+F10 | Right-click menu for the selected item |
 | Tab | Move between controls (the selected one gets a yellow outline; cyan in high contrast) |
