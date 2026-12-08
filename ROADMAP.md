@@ -112,7 +112,7 @@ Plans can change - open an issue or a discussion if something matters to you.
 - [ ] Host a copy of the exact libmpv/FFmpeg source next to each release (today: a written offer, see THIRD-PARTY-NOTICES.txt)
 - [ ] Microsoft Store (MSIX) listing; submit the winget and Scoop manifests
 - [ ] Translations: route all texts through one function, then community languages
-- [ ] Album art loaded off the window thread (slow USB/network drives)
+- [x] Album art loaded off the window thread (slow USB/network drives) - 8.7.0, almp/trackinfo.py
 - [ ] "Keep on top" and a simple layout preset
 
 ## Later
