@@ -373,3 +373,46 @@ def test_uninstall_script_removes_the_file_menu_entries():
 def test_refresh_menu_entries_does_nothing_elsewhere(monkeypatch):
     monkeypatch.setattr(platform_win.sys, "platform", "linux")
     assert platform_win.refresh_menu_entries(r"C:\ALMP\ALMP.exe") is False
+
+
+# ------------------------------------------------------------------ 8.7.0: entries only follow a GONE exe
+def test_should_repoint_only_when_the_registered_exe_is_gone(tmp_path):
+    other = tmp_path / "copy" / "ALMP.exe"
+    other.parent.mkdir()
+    other.write_bytes(b"MZ")
+    me = str(tmp_path / "installed" / "ALMP.exe")
+    assert platform_win.should_repoint("", me) is True                   # nothing there yet
+    assert platform_win.should_repoint(me, me) is False                  # already this one
+    assert platform_win.should_repoint(str(other), me) is False          # another copy that exists
+    other.unlink()
+    assert platform_win.should_repoint(str(other), me) is True           # the folder was moved
+
+
+def test_exe_from_command():
+    assert platform_win.exe_from_command(r'"C:\Apps\ALMP\ALMP.exe" "%1"') == r"C:\Apps\ALMP\ALMP.exe"
+    assert platform_win.exe_from_command(r"C:\ALMP.exe %1") == r"C:\ALMP.exe"
+    assert platform_win.exe_from_command("") == ""
+
+
+def test_refresh_menu_entries_leaves_another_existing_copy_alone(monkeypatch, tmp_path):
+    other = tmp_path / "ALMP.exe"
+    other.write_bytes(b"MZ")
+    applied = []
+    monkeypatch.setattr(platform_win.sys, "platform", "win32")
+    monkeypatch.setattr(platform_win, "folder_verb_installed", lambda: True)
+    monkeypatch.setattr(platform_win, "can_register", lambda exe: True)
+    monkeypatch.setattr(platform_win, "_registered_folder_exe", lambda: str(other))
+    monkeypatch.setattr(platform_win, "_apply_entries", lambda entries: applied.append(entries))
+    monkeypatch.setattr(platform_win, "_notify_shell", lambda: None)
+    me = r"D:\USB\ALMP\ALMP.exe"
+    assert platform_win.refresh_menu_entries(me) is False and applied == []
+    other.unlink()                                                       # the installed folder was moved
+
+    class NoKey:                     # the .mp4 entry is not there yet: it gets written
+        HKEY_CURRENT_USER = 0
+
+        @staticmethod
+        def OpenKey(*a):
+            raise OSError("missing")
+    monkeypatch.setattr(platform_win, "winreg", NoKey, raising=False)
+    assert platform_win.refresh_menu_entries(me) is True and applied

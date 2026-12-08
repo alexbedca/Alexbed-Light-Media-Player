@@ -229,6 +229,10 @@ def test_real_mpv_accepts_the_exclusive_options():
     from almp import player
     if player.mpv is None or not hasattr(player.mpv, "MPV"):
         pytest.skip("libmpv not available (or replaced by the test stub)")
+    # libmpv needs LC_NUMERIC "C"; an earlier test's QApplication sets the user's locale (segfault on Linux).
+    # app.py does the same after making the QApplication.
+    import locale
+    locale.setlocale(locale.LC_NUMERIC, "C")
     for dev in ("", "alsa/hdmi:CARD=HDMI,DEV=0", "alsa/front:CARD=PCH,DEV=0"):
         opts = player.exclusive_audio_options(True, dev, "linux")
         m = player.mpv.MPV(vo="null", ao="null", config="no", **opts)
@@ -483,8 +487,9 @@ def test_window_uses_mpris_on_linux(win, monkeypatch):  # noqa: F811
         win.media_controls.stop()
         win.media_controls = None
     monkeypatch.setattr(ui.sys, "platform", "linux")
-    monkeypatch.setattr(ui, "LinuxMediaControls", FakeMPRIS)
-    monkeypatch.setattr(ui, "previous_start_crashed", lambda: pytest.fail("Windows-only check ran"))
+    from almp import win_mediacontrols  # 8.7.0: the media controls part of the window
+    monkeypatch.setattr(win_mediacontrols, "LinuxMediaControls", FakeMPRIS)
+    monkeypatch.setattr(win_mediacontrols, "previous_start_crashed", lambda: pytest.fail("Windows-only check ran"))
     win.settings["media_controls"] = True
     win._media_controls_note = ""
     win._start_media_controls()
@@ -697,20 +702,35 @@ def test_window_sends_artist_and_picture_on_linux(win, monkeypatch, tmp_path):  
     mc = FakeMPRIS()
     win.media_controls = mc
     tags = {"artist": "Pink Martini", "album": "Sympathique"}
-    monkeypatch.setattr(ui, "audio_tags", lambda p: dict(tags))
+    from almp import trackinfo
+    monkeypatch.setattr(trackinfo, "audio_tags", lambda p: dict(tags))
     playing = [str(tmp_path / "Film.2010..mp4")]
     monkeypatch.setattr(type(win), "current_path", property(lambda self: playing[0]))
     assert win.player
+
+    def settle(until):
+        # 8.7.0: tags are read on a worker thread; the panel first gets the file name, then the tags
+        import time
+
+        from PyQt6.QtWidgets import QApplication
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not until():
+            QApplication.processEvents()
+            time.sleep(0.01)
+        return until()
+
     win._update_media_controls()
     assert got[-1][0] == "Film.2010" and got[-1][1] is True and got[-1][2] is None
     assert got[-1][3] is None or got[-1][3].startswith("file://")              # ALMP's icon
     playing[0] = str(tmp_path / "01 - Sympathique.mp3")
     win._update_media_controls()
-    assert got[-1][:3] == ("01 - Sympathique", False, "Pink Martini") and got[-1][4] == "Sympathique"
+    assert got[-1][:3] == ("01 - Sympathique", False, None)                  # at once: no waiting on the drive
+    assert settle(lambda: got[-1][:3] == ("01 - Sympathique", False, "Pink Martini"))
+    assert got[-1][4] == "Sympathique"
     tags["title"] = "Hang on Little Tomato"           # the song's own title tag wins over the file name
     playing[0] = str(tmp_path / "03 - Hang on Little Tomato.mp3")
     win._update_media_controls()
-    assert got[-1][0] == "Hang on Little Tomato"
+    assert settle(lambda: got[-1][0] == "Hang on Little Tomato")
     win.media_controls = None
 
 
@@ -916,7 +936,10 @@ def test_exclusive_output_choice_and_busy_fallback(win, monkeypatch):  # noqa: F
     monkeypatch.setattr(win, "can_register_with_desktop", lambda: False)
     monkeypatch.setattr(win, "desktop_entry_installed", lambda: False)
     props, commands = {}, []
-    monkeypatch.setattr(ui, "set_prop", lambda player, k, v: props.__setitem__(k, v) or True)
+    fake_set = lambda player, k, v: props.__setitem__(k, v) or True  # noqa: E731
+    monkeypatch.setattr(ui, "set_prop", fake_set)
+    from almp import win_audio  # 8.7.0: the sound part of the window
+    monkeypatch.setattr(win_audio, "set_prop", fake_set)
     monkeypatch.setattr(win.player, "command", lambda *a: commands.append(a), raising=False)
     monkeypatch.setattr(win.player, "audio_device_list",
                         [{"name": "pipewire"}, {"name": "alsa/hdmi:CARD=PCH,DEV=0", "description": "TV (HDMI)"}],

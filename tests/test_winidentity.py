@@ -68,6 +68,16 @@ def test_on_off_and_repair(tmp_path):
     with wi._Shell() as sh:
         assert wi.same_path(sh.target(path), exe)
     assert wi.repair(exe, env) is False                               # already right: left alone
+    # 8.7.0: another ALMP.exe that still exists keeps its shortcut (a second copy, a USB stick)
+    old_dir = tmp_path / "old ALMP"
+    old_dir.mkdir()
+    old_exe = old_dir / "ALMP.exe"
+    old_exe.write_bytes(b"MZ")
+    assert wi.set_shortcut(str(old_exe), True, env)[0]
+    assert wi.repair(moved, env) is False
+    with wi._Shell() as sh:
+        assert wi.same_path(sh.target(path), str(old_exe))
+    old_exe.unlink()                                                  # "the ALMP folder was moved"
     assert wi.repair(moved, env) is True
     with wi._Shell() as sh:
         assert wi.same_path(sh.target(path), moved)

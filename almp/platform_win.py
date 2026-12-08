@@ -185,6 +185,32 @@ def keep_display_on():
         return False
 
 
+def window_hidden(hwnd):
+    """8.6.3/8.7.0: True when Windows has the window `hwnd` hidden (IsWindowVisible is false)."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        return not ctypes.windll.user32.IsWindowVisible(wintypes.HWND(hwnd))
+    except Exception:          # noqa: BLE001
+        return False
+
+
+def window_offset_in(hwnd, parent_hwnd):
+    """8.6.3/8.7.0: (x, y, width, height) in physical pixels of window `hwnd` relative to `parent_hwnd`,
+    as Windows has it (GetWindowRect), or None when not known (other systems, or a call failed)."""
+    if sys.platform != "win32" or not hwnd or not parent_hwnd:
+        return None
+    try:
+        u = ctypes.windll.user32
+        rc, rp = wintypes.RECT(), wintypes.RECT()
+        if not (u.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rc))
+                and u.GetWindowRect(wintypes.HWND(parent_hwnd), ctypes.byref(rp))):
+            return None
+        return (rc.left - rp.left, rc.top - rp.top, rc.right - rc.left, rc.bottom - rc.top)
+    except Exception:          # noqa: BLE001
+        return None
+
+
 def restore_window_frame(hwnd):
     """Put the title bar back if Windows lost it. True when something had to be repaired."""
     if sys.platform != "win32" or not hwnd:
@@ -455,10 +481,52 @@ def folder_verb_installed():
         return False
 
 
+def same_exe(a, b):
+    try:
+        return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+    except (TypeError, ValueError):
+        return False
+
+
+def should_repoint(registered, exe, exists=os.path.isfile):
+    """8.7.0: may an entry that starts `registered` be moved to this `exe`? Only when it points nowhere
+    or at an ALMP.exe that no longer exists (the folder was moved or deleted). An entry made by another
+    ALMP.exe that still exists (a second copy, a USB stick, an older version) is left alone: before
+    8.7.0 every start took the entries over, so running a copy from elsewhere moved them."""
+    if not registered:
+        return True
+    if same_exe(registered, exe):
+        return False
+    return not exists(registered)
+
+
+def exe_from_command(command):
+    r"""The program in a registry command such as '"C:\ALMP\ALMP.exe" "%1"'."""
+    command = (command or "").strip()
+    if command.startswith('"'):
+        end = command.find('"', 1)
+        return command[1:end] if end > 0 else command[1:]
+    return command.split(" ", 1)[0]
+
+
+def _registered_folder_exe():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            rf"{HKCU_CLASSES}\Directory\shell\{FOLDER_VERB}\command") as k:
+            return exe_from_command(winreg.QueryValueEx(k, "")[0])
+    except OSError:
+        return ""
+
+
 def refresh_menu_entries(exe):
     """At start (in a background thread): when the right-click entries are on, make sure the file
-    entries exist (added in v8.2.3) and point at this ALMP.exe (the folder may have moved)."""
+    entries exist (added in v8.2.3) and point at this ALMP.exe. 8.7.0: only when they are this exe's own
+    or the exe they point at is gone (the folder was moved); another existing ALMP.exe keeps them."""
     if not folder_verb_installed() or not can_register(exe):
+        return False
+    registered = _registered_folder_exe()
+    if not should_repoint(registered, exe) and not same_exe(registered, exe):
+        log.info("Right-click menu entries left alone: they belong to %s", registered)
         return False
     try:
         key = rf"{HKCU_CLASSES}\SystemFileAssociations\.mp4\shell\{FILE_PLAY_VERB}\command"
@@ -556,6 +624,9 @@ def repair_startup_shortcut(exe_path):
         r = _run_powershell("(New-Object -ComObject WScript.Shell).CreateShortcut(%s).TargetPath"
                             % _ps_quote(WIN_SHORTCUT))
         target = os.path.normcase(os.path.normpath(r.stdout.strip())) if r.stdout.strip() else ""
+        if target and not same_exe(target, exe_path) and not should_repoint(target, exe_path):
+            log.info("Startup shortcut left alone: it belongs to %s", target)   # 8.7.0
+            return
         if target != os.path.normcase(exe_path):
             ok, details = write_startup_shortcut(exe_path)
             if not ok:

@@ -19,7 +19,8 @@ copy /y Remove-ALMP-Defaults.bat release\%NAME% >nul
 xcopy LICENSES release\%NAME%\LICENSES /e /i /q /y >nul
 if exist BUILD-INFO.txt copy /y BUILD-INFO.txt release\%NAME% >nul
 powershell -NoProfile -Command "Compress-Archive -Path 'release\%NAME%' -DestinationPath 'release\%NAME%.zip' -CompressionLevel Optimal"
-powershell -NoProfile -Command "(Get-FileHash 'release\%NAME%.zip' -Algorithm SHA256).Hash + '  %NAME%.zip'" > release\%NAME%.sha256.txt
+REM 8.7.0: Python makes the checksum (Get-FileHash was not found when this ran from PowerShell 7)
+python -c "import hashlib,os,sys; p=sys.argv[1]; print(hashlib.sha256(open(p,'rb').read()).hexdigest().upper() + '  ' + os.path.basename(p))" "release\%NAME%.zip" > release\%NAME%.sha256.txt
 echo Packaged %date% %time% > package.log
 dir release >> package.log
 type release\%NAME%.sha256.txt >> package.log

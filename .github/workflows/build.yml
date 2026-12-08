@@ -34,7 +34,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.15"      # 8.7.0: the same Python as the Windows release build
 
       - name: Read and check the version from almp/__init__.py
         shell: pwsh
@@ -48,7 +48,7 @@ jobs:
       - name: Install build tools
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt nuitka pytest ruff
+          pip install -r requirements-build.txt pytest ruff
 
       - name: Code checks and tests
         env:
@@ -80,12 +80,15 @@ jobs:
             ""
             "Python packages:"
           )
-          $info + (pip freeze) | Out-File BUILD-INFO.txt -Encoding utf8
+          python tools/check_build_env.py --dll runtime\mpv-2.dll --info pinned.txt
+          if ($LASTEXITCODE -ne 0) { throw "build environment does not match requirements-build.txt" }
+          $info + (Get-Content pinned.txt) + "" + (pip freeze) | Out-File BUILD-INFO.txt -Encoding utf8
 
       - name: Build with Nuitka
         shell: cmd
         run: >
           python -m nuitka --standalone --enable-plugin=pyqt6 --windows-console-mode=disable --lto=yes
+          --nofollow-import-to=PIL --nofollow-import-to=ssl --nofollow-import-to=_ssl --nofollow-import-to=_hashlib
           --windows-icon-from-ico=icon.ico --include-data-file=icon.ico=icon.ico
           --include-data-file=icon.png=icon.png --include-data-file=runtime/mpv-2.dll=runtime/mpv-2.dll
           --include-data-file=shaders-builtin/FSRCNNX_x2_16-0-4-1.glsl=shaders-builtin/FSRCNNX_x2_16-0-4-1.glsl

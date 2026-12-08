@@ -17,11 +17,13 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.6.3 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.7.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+
+**New in 8.7.0:** covers and tags load in the background, so a sleeping hard disk, USB stick or network share no longer freezes the window at a track change; a second ALMP copy (for example on a USB stick) no longer takes over your right-click entries; a smaller Windows download (Pillow and Python's TLS modules left out) and a recorded build (`BUILD-INFO.txt`). See the [release notes](docs/release-notes/v8.7.0.md).
 
 **New in 8.6.3:** the Windows media pop-up and the volume mixer (Windows and Linux) now show "Alexbed Light Media Player" instead of "Unknown app" / "mpv" (through a Start-menu entry you can turn off in Settings), fullscreen controls and the playlist always come back after a TV or receiver re-syncs, the fullscreen playlist is remembered, the screen stays on while paused in fullscreen, and Delete / Shift+Delete work from anywhere, also over the video. See the [release notes](docs/release-notes/v8.6.3.md).
 
-![ALMP 8.6.3 playing a video, with the playlist](images/screenshot-v8.6.3-window.png)
+![ALMP 8.7.0 playing a FLAC song with its cover, format and playlist](images/screenshot-v8.7.0-window.png)
 
 **New in 8.6.1:** leaving fullscreen no longer jumps (the TV-size bar and a long playlist showed in the wrong place for a moment). See the [release notes](docs/release-notes/v8.6.1.md).
 
@@ -166,8 +168,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.6.3-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.6.3-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.7.0-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.7.0-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 

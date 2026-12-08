@@ -218,6 +218,7 @@ def main():
     wait_for(lambda: str(victim) in w.store.paths, 5)
     asked = []
 
+    from almp import win_delete  # the delete code lives here since 8.7.0
     class Yes:
         def __init__(self, parent, title, message, yes_text=""):
             asked.append((title, message, yes_text))
@@ -226,12 +227,12 @@ def main():
             pass
 
         def exec(self):
-            return ui.QDialog.DialogCode.Accepted
+            return win_delete.QDialog.DialogCode.Accepted
 
         def deleteLater(self):
             pass
-    real_dialog = ui.CustomConfirmDialog
-    ui.CustomConfirmDialog = Yes
+    real_dialog = win_delete.CustomConfirmDialog
+    win_delete.CustomConfirmDialog = Yes
     try:
         row = w.model.view_row(w.store.paths.index(str(victim)))
         select([row])
@@ -239,7 +240,7 @@ def main():
         w.delete_selected_file()
         wait(500)
     finally:
-        ui.CustomConfirmDialog = real_dialog
+        win_delete.CustomConfirmDialog = real_dialog
     trash = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "Trash"
     in_trash = (trash / "files" / victim.name).exists() and (trash / "info" / f"{victim.name}.trashinfo").exists()
     record("Delete -> Trash (restorable)", in_trash and not victim.exists(),

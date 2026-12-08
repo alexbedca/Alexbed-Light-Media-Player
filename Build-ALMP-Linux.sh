@@ -9,14 +9,17 @@ PY=${PYTHON:-python3}
 VER=$($PY tools/get_version.py)
 echo "Building ALMP $VER for Linux" | tee build-linux.log
 $PY -m nuitka --version >> build-linux.log 2>&1
-$PY -m nuitka --standalone --enable-plugin=pyqt6 --lto=${LTO:-no} \
+# 8.7.0: the pinned versions (requirements-build.txt) and the bundled libmpv are checked and recorded
+$PY tools/check_build_env.py --dll /usr/lib/x86_64-linux-gnu/libmpv.so.2 --info BUILD-INFO.txt >> build-linux.log 2>&1
+# 8.7.0: Pillow (python-mpv's optional raw screenshots) and TLS are never used by an offline player
+$PY -m nuitka --standalone --enable-plugin=pyqt6 --lto=${LTO:-no}   --nofollow-import-to=PIL --nofollow-import-to=ssl --nofollow-import-to=_ssl --nofollow-import-to=_hashlib \
   --include-data-file=icon.png=icon.png \
   --include-data-file=shaders-builtin/FSRCNNX_x2_16-0-4-1.glsl=shaders-builtin/FSRCNNX_x2_16-0-4-1.glsl \
   --include-package=almp --output-filename=ALMP --linux-icon=icon.png \
   --assume-yes-for-downloads main.py >> build-linux.log 2>&1
 rm -rf release/ALMP-linux && mkdir -p release
 cp -r main.dist release/ALMP-linux
-cp LICENSE README.md THIRD-PARTY-NOTICES.txt release/ALMP-linux/
+cp LICENSE README.md THIRD-PARTY-NOTICES.txt BUILD-INFO.txt release/ALMP-linux/
 cp -r LICENSES release/ALMP-linux/
 # Qt's X11 backend (ALMP uses it so mpv can draw inside the window, also on Wayland through XWayland)
 # needs these small X libraries. Wayland-only desktops (Ubuntu 26.04) do not install them, and

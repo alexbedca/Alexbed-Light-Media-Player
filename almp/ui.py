@@ -4,10 +4,8 @@
 """The main window. Decisions live in logic.py / store.py / settings.py; this file wires them to
 Qt and mpv. Rules kept from v8.0.x: start clean (no playlist is ever restored), the loop mode is
 never saved, Delete never deletes without a clear question, nothing connects to the internet."""
-import bisect
 import os
 import sys
-import tempfile
 import threading
 import time
 from collections import deque
@@ -15,7 +13,6 @@ from pathlib import Path
 
 from PyQt6.QtCore import (
     QEvent,
-    QEventLoop,
     QItemSelectionModel,
     QObject,
     QPoint,
@@ -32,7 +29,6 @@ from PyQt6.QtGui import (
     QFontMetrics,
     QGuiApplication,
     QIcon,
-    QImage,
     QKeySequence,
     QPixmap,
     QShortcut,
@@ -42,7 +38,6 @@ from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
-    QDialog,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
@@ -59,10 +54,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import APP_TITLE, __version__, winidentity
-from . import platform_linux as pl
+from . import APP_TITLE, __version__
 from . import platform_win as pw
-from .dialogs import AboutDialog, HelpDialog, SettingsDialog, describe_engine
+from .fullscreen import FullscreenOverlay
 from .logic import (
     LARGE_BUTTON_MODES,
     LOOP_ALL,
@@ -76,7 +70,6 @@ from .logic import (
     PICTURE_PROPERTIES,
     REMOVE_PLAYED_LOOP_ALL_TIP,
     REMOVE_PLAYED_TIP,
-    SLEEP_CLOSE,
     SLEEP_PAUSE,
     SPEED_CHOICES,
     SUBTITLE_FILTER,
@@ -90,7 +83,6 @@ from .logic import (
     chapter_target,
     chapter_times,
     decide_after_track_end,
-    extend_sleep_ms,
     fmt_time,
     is_ultrawide,
     local_subtitle_file,
@@ -98,14 +90,10 @@ from .logic import (
     next_loop_mode,
     parse_speed,
     pick_shuffle_index,
-    picture_step,
-    picture_text,
     remove_played_for_loop,
     remove_played_to_save,
     resume_start_for,
     screen_diagonal_inches,
-    sleep_fade_factor,
-    sleep_minutes_left,
     speed_for_new_track,
     sync_step,
     sync_text,
@@ -119,8 +107,6 @@ from .media import (
     PLAYLIST_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
     VIDEO_EXTENSIONS,
-    audio_tags,
-    display_title,
     file_ext,
     is_audio_path,
     screen_text,
@@ -129,45 +115,27 @@ from .media import (
 )
 from .mpris import LinuxMediaControls
 from .naturalsort import natural_name_key, natural_path_key
-from .paths import app_dir, get_app_icon_path, get_resource_path, get_settings_dir, is_compiled
+from .paths import get_app_icon_path, get_settings_dir
 from .player import (
     BOOST_MAX_VOLUME,
-    BUILTIN_SHADER,
-    BUILTIN_SHADER_DIR,
     MPV_IMPORT_ERROR,
     NORMAL_MAX_VOLUME,
     SCALER_KEYS,
-    SHADER_FOLDER,
-    SOUND_PRESET_FILTERS,
-    START_STUCK_SECONDS,
     VIDEO_SIZE_NAMES,
     OutputWatch,
-    apply_user_shaders,
-    audio_fallback_step,
     audio_format_text,
-    audio_output_failed,
-    deband_value,
-    drop_watch_step,
-    enhance_shaders,
-    exclusive_audio_options,
-    exclusive_devices,
-    find_user_shaders,
-    gapless_options,
     get_mpv_end_reason,
     mpv,
     mpv_options,
     next_video_size,
-    replaygain_mode,
-    set_audio_filter,
     set_prop,
     start_mpv,
     subtitle_background_options,
-    upscaling_properties,
     video_size_properties,
 )
 from .playlist_model import PlaylistModel
 from .scanner import FolderScanner
-from .screensize import detected_tv, resolve_ui_scale
+from .screensize import detected_tv
 from .settings import (
     SCALE_CHOICES,
     effective_settings,
@@ -183,19 +151,21 @@ from .settings import (
     update_settings,
     wanted_high_contrast,
 )
-from .smtc import WindowsMediaControls, previous_start_crashed
 from .store import PlaylistStore
 from .theme import ICON_ON_ACCENT, accent, icon_color, make_icon, stylesheet, tv_bar_stylesheet
-from .widgets import ClickSeekSlider, CustomConfirmDialog, FullscreenTitlePill, PlaylistView, WelcomeScreen, logo_pixmap
-
-APP_EXE_PATH = pw.resolve_app_exe_path()
-BIN = pw.bin_name()          # 'Recycle Bin' on Windows, 'Trash' on Linux
-# Windows: WASAPI exclusive. Linux: straight to a chosen ALSA device, or PipeWire's exclusive mode.
-EXCLUSIVE_AUDIO_SUPPORTED = sys.platform == "win32" or sys.platform.startswith("linux")
-LINUX_AUTOSTART_DIR = Path.home() / ".config" / "autostart"
-LINUX_DESKTOP_FILE = LINUX_AUTOSTART_DIR / "almp.desktop"
-CHUNK_ROWS = 5000            # rows added to the list per event-loop turn (about 5-15 ms of work)
-ICON_PX = 18
+from .trackinfo import TrackInfoReader
+from .uiconst import (  # noqa: E402 - 8.7.0: shared with the window's parts (almp/win_*.py)
+    APP_EXE_PATH,
+    CHUNK_ROWS,
+    ICON_PX,
+)
+from .widgets import ClickSeekSlider, FullscreenTitlePill, PlaylistView, WelcomeScreen, logo_pixmap
+from .win_audio import AudioOutputMixin
+from .win_delete import DeletingMixin
+from .win_mediacontrols import MediaControlsMixin
+from .win_picture import PictureMixin
+from .win_settings import SettingsCallbacksMixin
+from .win_sleep import SleepTimerMixin
 
 
 class _Bridge(QObject):
@@ -220,7 +190,7 @@ def layout_first_fullscreen(platform=None):
     return (sys.platform if platform is None else platform) == "win32"
 
 
-class MediaWindow(QMainWindow):
+class MediaWindow(SleepTimerMixin, MediaControlsMixin, PictureMixin, AudioOutputMixin, DeletingMixin, SettingsCallbacksMixin, QMainWindow):
     def __init__(self, running_scale=1.0):
         super().__init__()
         self.running_scale = running_scale
@@ -295,7 +265,7 @@ class MediaWindow(QMainWindow):
         self._deband_for = None          # 8.6.0: the video the Deband setting was applied to
         self._deband_blocked = False     # turned off for this file because frames were dropped
         self._deband_watch = None        # same rule as the sharpening watch
-        self._fs_drawer_wanted = False
+        self.fs_overlay = FullscreenOverlay(self)     # 8.7.0: bar + drawer in fullscreen, with one state
         self._panel_wanted = True        # playlist panel in the normal window (P / playlist button)
         self._panel_auto_hidden = False  # hidden because ALMP was opened with one file: comes back at 2+
         self._fs_key_time = 0.0          # last key pressed in the fullscreen playlist drawer
@@ -319,6 +289,12 @@ class MediaWindow(QMainWindow):
         self._scaler_defaults = {}         # mpv's own scale/cscale/dscale at start ("Standard")
         self._format_path = None           # track whose format text is shown
         self._tag_format = None            # (bits, sample rate) read from the playing track's header
+        # 8.7.0: declared here instead of being made on the fly with getattr()
+        self._audio_fallback_replay = None     # track to play again once the fallback output works
+        self._settings_dialog = None       # the open (non-modal) Settings window, if any
+        # 8.7.0: cover, format and tags of the playing track are read on a worker thread, once per track
+        self.track_info = TrackInfoReader(self)
+        self.track_info.ready.connect(self._on_track_info)
         self.ipc_server = None
         self._media_filter = MediaCommandFilter()
         self.media_controls = None
@@ -704,688 +680,7 @@ class MediaWindow(QMainWindow):
         except Exception:          # noqa: BLE001 - mpv not ready
             return False
 
-    # ------------------------------------------------------------------ Windows media controls
-    def _start_media_controls(self):
-        linux = sys.platform.startswith("linux")
-        if self._closing or not (sys.platform == "win32" or linux):
-            self._media_controls_note = "Media keys work while ALMP is the active window."
-            return
-        if not linux and previous_start_crashed():
-            log.warning("The Windows media controls did not finish starting last time; switched off")
-            self.settings["media_controls"] = False
-            update_settings(media_controls=False)
-            self._media_controls_note = ("Switched off because they did not start correctly last time. "
-                                         "You can try switching them on again.")
-        if not self.settings["media_controls"]:
-            if not self._media_controls_note:
-                self._media_controls_note = "Off: media keys work while ALMP is the active window."
-            return
-        if linux:
-            mc = LinuxMediaControls(self, volume_get=self._mpris_volume, volume_set=self._set_mpris_volume,
-                                    position_get=self._mpris_position)
-            mc.raise_requested.connect(self._bring_to_front)
-            on_note = "On: media keys and the desktop's media controls (MPRIS) control ALMP."
-        else:
-            mc = WindowsMediaControls(self)
-            on_note = "On: media keys and the Windows volume pop-up control ALMP."
-        if mc.start(int(self.winId())):
-            mc.command.connect(lambda c: self.media_command(c, "smtc"))
-            self.media_controls = mc
-            self._media_controls_note = on_note
-            self._update_media_controls()
-            if self.current_path:
-                mc.set_status("playing" if self._is_playing() else "paused")
-        else:
-            self._media_controls_note = ("Not available on this PC: media keys work while ALMP is the "
-                                         "active window (details in almp.log).")
-
-    def _mpris_volume(self):
-        return self.volume_slider.value() / 100.0
-
-    def _set_mpris_volume(self, value):
-        self.volume_slider.setValue(round(min(value, self.volume_slider.maximum() / 100.0) * 100))
-
-    def _mpris_position(self):
-        return (getattr(self.player, "time_pos", 0) or 0) if self.player and self.current_path else 0
-
-    def media_controls_status_text(self):
-        return self._media_controls_note or "Media keys work while ALMP is the active window."
-
-    def set_media_controls(self, on):
-        self.settings["media_controls"] = bool(on)
-        update_settings(media_controls=bool(on))
-        if on and self.media_controls is None:
-            self._media_controls_note = ""
-            self._start_media_controls()
-        elif not on and self.media_controls is not None:
-            self.media_controls.stop()
-            self.media_controls = None
-            self._media_controls_note = "Off: media keys work while ALMP is the active window."
-        self._status("Media keys in the background: " + ("on." if on and self.media_controls else "off."))
-
-    def _update_media_controls(self):
-        """Track name for the Windows media controls (Play/Pause state is set by _set_play_ui)."""
-        mc = self.media_controls
-        if mc is None:
-            return
-        path = self.current_path
-        if not path or not self.player:
-            mc.set_status("stopped")
-            mc.clear_track()
-            return
-        audio = is_audio_path(path)
-        if isinstance(mc, LinuxMediaControls):
-            # Linux desktops also show artist and a picture (Cinnamon's sound applet, GNOME's panel).
-            # The song's own title/artist/album tags when it has them (the file name otherwise).
-            if getattr(self, "_mpris_info_path", None) != path:
-                self._mpris_info_path = path
-                self._mpris_info = (audio_tags(source_file(path)) if audio else {}, self._mpris_art_url(path, audio))
-            tags, art_url = self._mpris_info
-            mc.set_track(tags.get("title") or display_title(path), video=not audio, artist=tags.get("artist"),
-                         art_url=art_url, album=tags.get("album"))
-        else:
-            mc.set_track(display_title(path), video=not audio)
-
-    def _mpris_art_url(self, path, audio):
-        """file:// URL of the playing track's album art (saved as a PNG in the user's runtime folder,
-        which lives in memory and is emptied at log-out), else of ALMP's icon."""
-        old = getattr(self, "_mpris_art_file", None)
-        if old:
-            try:
-                os.remove(old)
-            except OSError:
-                pass
-            self._mpris_art_file = None
-        pixmap = self._load_album_art(path) if audio else None
-        if pixmap is not None and not pixmap.isNull():
-            folder = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-            target = os.path.join(folder, f"almp-cover-{os.getpid()}-{abs(hash(path)) % 10**8}.png")
-            if pixmap.scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio,
-                             Qt.TransformationMode.SmoothTransformation).save(target, "PNG"):
-                self._mpris_art_file = target
-                return QUrl.fromLocalFile(target).toString()
-        icon = get_app_icon_path()
-        return QUrl.fromLocalFile(icon).toString() if icon else None
-
     # ------------------------------------------------------------------ help / about / settings
-    def show_help(self):
-        with self._modal():
-            dlg = HelpDialog(self)
-            dlg.exec()
-            dlg.deleteLater()
-
-    def show_shortcuts(self):
-        with self._modal():
-            dlg = HelpDialog(self, start_tab=1)
-            dlg.exec()
-            dlg.deleteLater()
-
-    def show_about(self):
-        with self._modal():
-            dlg = AboutDialog(self, describe_engine(self.player))
-            dlg.exec()
-            dlg.deleteLater()
-
-    def show_settings(self):
-        """Settings is NOT modal (8.2.6): its changes apply at once, and a modal window blocked every
-        button of the player. In fullscreen the control bar stayed on screen but ignored the mouse,
-        so even the close button did nothing while Settings was open. Only one is open at a time."""
-        if self._is_fullscreen:
-            self._on_fs_activity()
-        dlg = getattr(self, "_settings_dialog", None)
-        if dlg is not None:
-            dlg.showNormal()
-            dlg.raise_()
-            dlg.activateWindow()
-            return dlg
-        guard = self._modal()          # keeps the pointer and the fullscreen controls visible
-        guard.__enter__()
-        dlg = SettingsDialog(self)
-        dlg.setModal(False)
-        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-
-        def closed(_result=0):
-            if getattr(self, "_settings_dialog", None) is dlg:
-                self._settings_dialog = None
-                guard.__exit__(None, None, None)
-                if self._is_fullscreen and not self._closing:
-                    self.video.setFocus()
-
-        dlg.finished.connect(closed)
-        dlg.destroyed.connect(closed)
-        self._settings_dialog = dlg
-        dlg.show()
-        dlg.raise_()
-        dlg.activateWindow()
-        return dlg
-
-    def set_simple_setting(self, key, value):
-        self.settings[key] = value
-        update_settings(**{key: value})
-
-    def save_ui_scale(self, value):
-        value = "auto" if value == "auto" else float(value)
-        self.settings["ui_scale"] = value
-        update_settings(ui_scale=value)
-        if abs(resolve_ui_scale(value) - self.running_scale) > 0.01:
-            self._status("Interface size saved. It changes when ALMP restarts (Settings > Apply now).")
-
-    def restart_for_new_size(self):
-        """Close and start again (the size can only change at start). The playlist is not kept."""
-        self._restart_requested = True
-        self.close()
-
-    def can_register_with_windows(self):
-        return pw.can_register(APP_EXE_PATH)
-
-    def folder_verb_installed(self):
-        return pw.folder_verb_installed()
-
-    # Linux port: app-menu entry and default player through a .desktop file (platform_linux.py)
-    def can_register_with_desktop(self):
-        return pl.can_register(APP_EXE_PATH)
-
-    def desktop_entry_installed(self):
-        return pl.desktop_entry_installed()
-
-    def set_desktop_entry(self, on):
-        if on:
-            ok, details = pl.install_desktop_entry(APP_EXE_PATH, icon=get_app_icon_path())
-        else:
-            ok, details = pl.remove_desktop_entry()
-        if ok:
-            self._status("ALMP is now in the app menu and in Open With." if on
-                         else "ALMP was removed from the app menu.")
-        else:
-            self._status("Could not change the app menu entry: " + details)
-        return ok
-
-    def make_default_player(self):
-        if sys.platform.startswith("linux"):
-            ok, details = pl.install_desktop_entry(APP_EXE_PATH, icon=get_app_icon_path(), make_default=True)
-            self._status("ALMP is now the default player for audio and video files." if ok
-                         else "Could not make ALMP the default player: " + details)
-            return
-        ok, details = pw.register_default_player(APP_EXE_PATH)
-        if not ok:
-            with self._modal():
-                QMessageBox.warning(self, "Default player", "ALMP could not register itself with Windows.\n\n" + details)
-            return
-        with self._modal():
-            QMessageBox.information(
-                self, "Default player",
-                "ALMP is now in Windows' list of players.\n\n"
-                "ONE LAST STEP (Windows asks you to do it yourself): on the page that opens now,\n"
-                "  - Windows 11: click \"Set default\" at the top;\n"
-                "  - Windows 10: click \"Set this program as default\".\n\n"
-                "If you move the ALMP folder later, press this button again.")
-        pw.open_default_apps_settings()
-        self._status("ALMP was added to Windows' Default apps.")
-
-    def remove_default_player(self):
-        ok, details = pw.unregister_default_player()
-        self._status("ALMP was removed from Windows' Default apps." if ok else "Could not remove: " + details)
-
-    def start_menu_entry_installed(self):
-        return winidentity.installed()
-
-    def set_start_menu_entry(self, on):
-        """8.6.3: the Start-menu shortcut that makes Windows show ALMP's name in its media pop-up."""
-        ok, details = winidentity.set_shortcut(APP_EXE_PATH, on)
-        if ok:
-            self.settings["start_menu_entry"] = bool(on)      # off stays off: never added again at start
-            update_settings(start_menu_entry=bool(on))
-            self._status("ALMP is now in the Start menu; Windows shows its name in the media pop-up."
-                         if on else "ALMP was removed from the Start menu.")
-        else:
-            self._status("Could not change the Start-menu entry: " + details)
-        return ok
-
-    def set_folder_verb(self, on):
-        ok, details = pw.set_folder_verb(APP_EXE_PATH, on)
-        if ok:
-            self._status('"Play with ALMP" and "Add to ALMP playlist" are now in the right-click menu.' if on
-                         else 'The ALMP right-click menu entries were removed.')
-        else:
-            self._status("Could not change the folder menu: " + details)
-        return ok
-
-    def set_volume_boost(self, on):
-        self.settings["volume_boost"] = bool(on)
-        update_settings(volume_boost=bool(on))
-        top = BOOST_MAX_VOLUME if on else NORMAL_MAX_VOLUME
-        set_prop(self.player, "volume-max", top)
-        self.volume_slider.setMaximum(top)
-        self._status("Volume can now go up to 150%." if on else "Volume goes up to 100%.")
-
-    def _apply_audio_filter(self):
-        """Volume normaliser + sound preset (8.5.0). The preset is left out while Exclusive audio is on."""
-        s = self.settings
-        return set_audio_filter(self.player, s["normalize_volume"], s.get("sound_preset", "off"),
-                                s["audio_exclusive"])
-
-    def set_sound_preset(self, preset):
-        """Settings > Sound preset: off / bass / voice / night (remembered)."""
-        preset = preset if preset in SOUND_PRESET_FILTERS else "off"
-        self.settings["sound_preset"] = preset
-        update_settings(sound_preset=preset)
-        ok = self._apply_audio_filter()
-        if preset == "off":
-            self._status("Sound preset: off (sound as it is).")
-        elif self.settings["audio_exclusive"]:
-            self._status("Sound preset saved; it works when Exclusive audio (bit-perfect) is off.")
-        else:
-            self._status("Sound preset is on." if ok else
-                         "The sound preset could not be started (details in almp.log).")
-
-    def set_normalize_volume(self, on):
-        self.settings["normalize_volume"] = bool(on)
-        update_settings(normalize_volume=bool(on))
-        ok = self._apply_audio_filter()
-        if on:
-            self._status("Loud and quiet parts are evened out." if ok else
-                         "The volume normaliser could not be started (details in almp.log).")
-        else:
-            self._status("Volume normaliser is off.")
-
-    def set_subtitle_scale(self, value):
-        self.settings["subtitle_scale"] = float(value)
-        update_settings(subtitle_scale=float(value))
-        set_prop(self.player, "sub-scale", float(value))
-
-    def set_show_subtitles(self, on, announce=True):
-        """Settings > Subtitles > Show subtitles, and Off / a track in the subtitles menu (same setting,
-        remembered between runs, default off)."""
-        on = bool(on)
-        self.settings["show_subtitles"] = on
-        update_settings(show_subtitles=on)
-        set_prop(self.player, "sub-visibility", on)
-        if announce:
-            self._status("Subtitles are shown." if on else "Subtitles are hidden.")
-
-    def pick_subtitle(self, track_id):
-        self._safe_set_mpv_prop("sid", track_id)
-        self.set_show_subtitles(True)
-
-    def set_gapless(self, on):
-        """Settings > Gapless playback (default off)."""
-        self.settings["gapless"] = bool(on)
-        update_settings(gapless=bool(on))
-        for k, v in gapless_options(on).items():
-            set_prop(self.player, k.replace("_", "-"), v)
-        if on and self.current_path and self.player and not self.player.idle_active:
-            self._prefetch_next()
-        elif not on:
-            self._drop_prefetch()
-        self._status("Gapless playback is on: the next track is read ahead." if on else "Gapless playback is off.")
-
-    def set_audio_exclusive(self, on):
-        """Settings > Exclusive audio (default off, remembered). Windows: WASAPI exclusive mode. Linux:
-        straight to the chosen device, or PipeWire's exclusive mode when no device is chosen."""
-        self.settings["audio_exclusive"] = bool(on)
-        update_settings(audio_exclusive=bool(on))
-        self._exclusive_fallback = False
-        self._audio_fallback_stage = 0
-        self._audio_fallback_confirm = False
-        if self.settings.get("sound_preset", "off") != "off":
-            self._apply_audio_filter()                  # bit-perfect: the preset is left out (8.5.0)
-        if sys.platform == "win32":
-            changed = set_prop(self.player, "audio-exclusive", bool(on))
-        else:
-            changed = self._apply_exclusive_options()
-        if changed and self.player is not None:
-            try:
-                self.player.command("ao-reload")           # takes effect at once, not only at the next track
-            except Exception:          # noqa: BLE001
-                log.debug("ao-reload refused", exc_info=True)
-        if self.current_path:
-            self._apply_replaygain(self.current_path)       # Automatic ReplayGain is off when bit-perfect
-        self._status("Exclusive audio is on: other programs are silent while ALMP plays." if on
-                     else "Exclusive audio is off.")
-
-    # Linux: which device "Exclusive audio" uses ("" = through PipeWire, exclusive)
-    def _apply_exclusive_options(self):
-        ok = True
-        opts = exclusive_audio_options(self.settings["audio_exclusive"],
-                                       self.settings.get("audio_exclusive_device", ""), sys.platform)
-        for key, value in opts.items():
-            ok = set_prop(self.player, key.replace("_", "-"), value) and ok
-        return ok
-
-    def exclusive_device_choices(self):
-        """[(name, description)] of the direct devices mpv sees now (Settings > Exclusive audio > Output)."""
-        try:
-            return exclusive_devices(getattr(self.player, "audio_device_list", None) or [])
-        except Exception:          # noqa: BLE001
-            return []
-
-    def set_exclusive_device(self, name):
-        name = name if isinstance(name, str) and name.startswith("alsa/") else ""
-        self.settings["audio_exclusive_device"] = name
-        update_settings(audio_exclusive_device=name)
-        self._exclusive_fallback = False
-        self._audio_fallback_stage = 0
-        self._audio_fallback_confirm = False
-        if self.settings["audio_exclusive"] and self.player is not None and self._apply_exclusive_options():
-            try:
-                self.player.command("ao-reload")
-            except Exception:          # noqa: BLE001
-                log.debug("ao-reload refused", exc_info=True)
-
-    def _mpv_log(self, level, component, message):
-        """mpv's error messages (Linux; mpv thread). Only the "no sound device" one is acted on."""
-        if "audio device" in str(message) and "no sound" in str(message):
-            self._bridge.audio_device_failed.emit()
-
-    def _check_exclusive_output(self, never_started=False):
-        """Exclusive audio could not open its output (Linux). Step down one level and play the track again:
-        Direct device -> PipeWire (exclusive) -> PipeWire shared (normal sound). Exclusive also fails when
-        another program is already playing through PipeWire (found 2026-11-26: the fallback asked for
-        exclusive again and the track sat at 0:00), so the last step is always the normal shared output.
-        The "it works" message only appears once the clock really runs (_confirm_audio_fallback)."""
-        if (not sys.platform.startswith("linux") or not self.settings["audio_exclusive"]
-                or self.player is None):
-            return
-        stage = getattr(self, "_audio_fallback_stage", 0)
-        if never_started and stage < 1:
-            stage = 1              # a file stuck before its first picture: straight to normal shared sound
-        step = audio_fallback_step(stage, self.settings.get("audio_exclusive_device", ""))
-        if step is None:
-            log.warning("Exclusive audio: no output could be opened, also not the normal one")
-            self._status("ALMP could not open any sound output. Check the system sound settings, or turn "
-                         "off Exclusive audio in Settings > Music.", announce=True)
-            return
-        self._audio_fallback_stage, options, label = step
-        self._exclusive_fallback = True
-        log.warning("Exclusive audio: output could not be opened; trying %s", label)
-        for key, value in options.items():
-            set_prop(self.player, key.replace("_", "-"), value)
-        if never_started and self.current_path and 0 <= self.current_index < len(self.store):
-            # Switching the output in place does not free a file that never started (Linux VM and Media PC,
-            # 8.5.0 test: still at 00:00 afterwards). Open the same file again with the new output.
-            QTimer.singleShot(0, lambda i=self.current_index: self.play_index(i))
-        else:
-            try:
-                self.player.command("ao-reload")
-                set_prop(self.player, "aid", "auto")          # a video went on without sound: give it back
-            except Exception:          # noqa: BLE001
-                log.debug("ao-reload refused", exc_info=True)
-            # A music file ends at once without a sound device: play the same track again, do not skip it.
-            self._audio_fallback_replay = self.current_path
-        self._audio_fallback_label = label
-        self._audio_fallback_confirm = True
-        self._output_watch.reset()
-        self._status(f"The chosen sound output is busy or cannot play this file: trying {label}…",
-                     announce=True)
-
-    def _confirm_audio_fallback(self, current_time):
-        """Called from the position timer: say the fallback works only once the clock really moves."""
-        if getattr(self, "_audio_fallback_confirm", False) and current_time > 0.5:
-            self._audio_fallback_confirm = False
-            self._status(f"Sound now plays through {self._audio_fallback_label} (for this session). "
-                         "Settings > Music > Exclusive audio sets it back.", announce=True)
-
-    def _check_stall(self, current_time):
-        """Linux safety net for Exclusive audio: the clock stands still, there is no sound output, or the
-        clock runs at the wrong speed (see OutputWatch). Treat it like an output that could not be opened."""
-        watch = self._output_watch
-        if not sys.platform.startswith("linux") or not self.settings["audio_exclusive"] or not self.player:
-            watch.reset()
-            self._start_stuck_since = None
-            return
-        # A file that never STARTS (found on the Media PC, 8.5.0 test: another program played, mpv waited at
-        # 00:00 before the first picture with "seeking"/loading set, so the check below never ran). Only
-        # needs: not paused by the user, a file loaded, clock still at 0 for START_STUCK_SECONDS.
-        try:
-            waiting = not self.player.pause and not self.player.idle_active and (current_time or 0) < 0.05
-        except Exception:          # noqa: BLE001
-            waiting = False
-        now = time.monotonic()
-        if not waiting:
-            self._start_stuck_since = None
-        elif self._start_stuck_since is None:
-            self._start_stuck_since = now
-        elif now - self._start_stuck_since >= START_STUCK_SECONDS:
-            self._start_stuck_since = None
-            log.warning("Exclusive audio output not working (did not start) after %d s", START_STUCK_SECONDS)
-            self._check_exclusive_output(never_started=True)
-            return
-        try:
-            p = self.player
-            moving_possible = not (p.pause or p.idle_active or p.seeking or p.paused_for_cache)
-            speed = float(getattr(p, "speed", 1.0) or 1.0)
-            ao = bool(getattr(p, "current_ao", None)) if moving_possible else True
-            has_audio = True if ao else audio_output_failed(p)     # track list only read when needed
-        except Exception:          # noqa: BLE001 - mpv between files
-            moving_possible = False
-        if not moving_possible:
-            watch.reset()
-            return
-        reason = watch.feed(time.monotonic(), current_time, speed, ao, has_audio)
-        if reason:
-            log.warning("Exclusive audio output not working (%s) at %.1f s", reason, current_time)
-            self._check_exclusive_output()
-
-    def set_upscaling(self, level):
-        """Settings > Video upscaling: Standard / Sharp / High quality (mpv's built-in scalers only)."""
-        level = level if level in ("standard", "sharp", "high") else "standard"
-        self.settings["upscaling"] = level
-        update_settings(upscaling=level)
-        self._apply_upscaling(level)
-
-    def _apply_upscaling(self, level):
-        for k, v in upscaling_properties(level, self._scaler_defaults).items():
-            set_prop(self.player, k, v)
-        self._deband_for = None                  # the Deband setting is applied again on the next tick
-
-    def set_deband(self, on):
-        """Settings > Playback > Deband (8.6.0): smooths stripes in dark scenes and gradients. Off by default."""
-        self.settings["deband"] = bool(on)
-        update_settings(deband=bool(on))
-        self._deband_blocked = False
-        self._deband_for = None
-        used = self._update_deband()
-        if self.settings["upscaling"] == "high":
-            self._status('Deband is always on with "High quality" upscaling.')
-        else:
-            self._status("Deband is on (turns itself off for a video when frames drop)." if on
-                         else "Deband is off.")
-        return used
-
-    def _update_deband(self):
-        """Set mpv's deband for the video that is playing, once per file, and start the dropped-frame watch
-        when the Deband setting (not "High quality" upscaling) switched it on."""
-        path = self.current_path
-        if not self.player:
-            return None
-        value = deband_value(self.settings["deband"], self.settings["upscaling"], self._deband_blocked)
-        set_prop(self.player, "deband", value)
-        self._deband_for = path
-        self._deband_watch = None
-        if value and self.settings["upscaling"] != "high" and path and not is_audio_path(path):
-            try:
-                self._deband_watch = (float(self.player.time_pos or 0), int(self.player.frame_drop_count or 0),
-                                      False)
-            except Exception:          # noqa: BLE001
-                self._deband_watch = None
-        return value
-
-    def _check_deband_speed(self):
-        """Deband on and the graphics card drops frames: off for the rest of this file (the next file tries again)."""
-        try:
-            pos, drops, fps = self.player.time_pos, self.player.frame_drop_count, self.player.container_fps
-        except Exception:          # noqa: BLE001
-            return
-        if pos is None or drops is None:
-            return
-        self._deband_watch, result = drop_watch_step(self._deband_watch, pos, drops, fps)
-        if result and result[2]:
-            dropped, secs = result[0], result[1]
-            self._deband_blocked = True
-            set_prop(self.player, "deband", False)
-            log.warning("Deband turned off for this video: %d frames dropped in %.0f s", dropped, secs)
-            self._status(f"Deband turned off for this video: the graphics card could not keep up ({dropped} "
-                         "frames dropped).", announce=True)
-
-    def user_shader_folder(self):
-        """The "shaders" folder next to ALMP.exe (next to main.py when run from source)."""
-        return os.path.join(app_dir(), SHADER_FOLDER)
-
-    def builtin_shader_path(self):
-        """FSRCNNX, included with ALMP (shaders-builtin next to ALMP.exe / main.py)."""
-        return get_resource_path(os.path.join(BUILTIN_SHADER_DIR, BUILTIN_SHADER))
-
-    def set_enhance(self, mode):
-        """Settings > Playback > Picture sharpening: auto / own / off. Returns the files now in use
-        (None while mpv does not know the video's size yet)."""
-        mode = mode if mode in ("auto", "own", "off") else "auto"
-        self.settings["enhance"] = mode
-        update_settings(enhance=mode)
-        self._enhance_paused = self._enhance_blocked = False
-        self._enhance_for = None
-        if mode == "off":
-            self._set_shaders([])
-            self._status("Picture sharpening is off.")
-            return []
-        return self._update_enhance(announce=True)
-
-    def toggle_enhance(self):
-        """E: picture sharpening off for now / on again, to compare (not saved)."""
-        if self.settings["enhance"] == "off":
-            self._status("Picture sharpening is off in Settings (Playback > Picture sharpening).", announce=True)
-            return None
-        # After ALMP turned it off itself (too many dropped frames), E means "try again".
-        self._enhance_paused = False if self._enhance_blocked else not self._enhance_paused
-        self._enhance_blocked = False
-        self._enhance_for = None
-        if self._enhance_paused:
-            self._set_shaders([])
-            self._enhance_watch = None
-            self._status("Picture sharpening is off for now. Press E to turn it on again.", announce=True)
-            return []
-        used = self._update_enhance(announce=True)
-        if used is None:
-            self._status("Picture sharpening is on again (for low-quality videos).", announce=True)
-        return used
-
-    def _set_shaders(self, paths):
-        """Tell mpv only when the list of shader files changes."""
-        paths = list(paths)
-        if paths != self._shaders_loaded and apply_user_shaders(self.player, paths):
-            self._shaders_loaded = paths
-            if paths:
-                log.info("Shaders in use: %s", ", ".join(os.path.basename(p) for p in paths))
-
-    def _update_enhance(self, announce=False):
-        """Decide the sharpening once per video, as soon as mpv knows how many lines it has:
-        720p or less gets the shader (built-in or the user's), HD videos get none."""
-        path = self.current_path
-        if not self.player or not path or is_audio_path(path):
-            return []
-        try:
-            height = getattr(self.player, "height", None)
-        except Exception:          # noqa: BLE001 - mpv between files
-            height = None
-        if not height:
-            return None                         # not known yet: the next tick tries again
-        mode = self.settings["enhance"]
-        if self._enhance_paused or self._enhance_blocked:
-            mode = "off"
-        own = find_user_shaders(self.user_shader_folder()) if mode == "own" else []
-        paths = enhance_shaders(mode, height, self.builtin_shader_path(), own)
-        self._set_shaders(paths)
-        self._enhance_for = path
-        self._enhance_watch = None
-        if paths:
-            try:
-                self._enhance_watch = (float(self.player.time_pos or 0), int(self.player.frame_drop_count or 0),
-                                       False)
-            except Exception:          # noqa: BLE001
-                self._enhance_watch = None
-        if announce and mode != "off":
-            if paths:
-                what = "FSRCNNX" if mode == "auto" else f"{len(paths)} shader file(s) of your own"
-                self._status(f"Picture sharpening is on for this {height}p video ({what}). E turns it off.",
-                             announce=True)
-            elif height > 720:
-                self._status(f"Picture sharpening is not needed: this video is {height}p (HD).", announce=True)
-            elif mode == "own":
-                self._status("No shader files (.glsl) in the shaders folder yet; nothing was loaded.")
-            else:
-                self._status("The built-in shader is missing from the ALMP folder; nothing was loaded.")
-        return paths
-
-    def _check_enhance_speed(self):
-        """While a shader is in use: if the graphics card drops more than 5% of the frames in 6 seconds
-        of playback, turn the sharpening off for the rest of this run. The count starts only after the
-        first 1.5 s of playback: mpv prepares the shader then (about 3 s the first time, a one-off
-        burst of dropped frames that is not a sign of a slow graphics card)."""
-        try:
-            pos = self.player.time_pos
-            drops = self.player.frame_drop_count
-            fps = self.player.container_fps
-        except Exception:          # noqa: BLE001
-            return
-        if pos is None or drops is None:
-            return
-        self._enhance_watch, result = drop_watch_step(self._enhance_watch, pos, drops, fps)
-        if result is None:
-            return
-        dropped, secs, too_many = result
-        if too_many:
-            self._enhance_blocked = True
-            self._set_shaders([])
-            log.warning("Picture sharpening turned off: %d frames dropped in %.0f s", dropped, secs)
-            self._status(f"Picture sharpening turned off: the graphics card could not keep up ({dropped} "
-                         "frames dropped). Press E to try again.", announce=True)
-
-    def set_replaygain(self, mode):
-        """Settings > Music > ReplayGain: auto / track / album / off."""
-        mode = mode if mode in ("auto", "track", "album", "off") else "off"
-        self.settings["replaygain"] = mode
-        update_settings(replaygain=mode)
-        used = self._apply_replaygain(self.current_path) if self.current_path else None
-        texts = {"auto": "ReplayGain is automatic: album volume for an album in order, track volume otherwise.",
-                 "track": "ReplayGain uses the track volume.", "album": "ReplayGain uses the album volume.",
-                 "off": "ReplayGain is off."}
-        self._status(texts[mode])
-        return used
-
-    def _apply_replaygain(self, path):
-        """Set mpv's ReplayGain for `path` (from its place in the list); returns no / track / album."""
-        paths = self.store.paths
-        i = self.current_index
-        neighbours = []
-        if 0 <= i < len(paths) and paths[i] == path:
-            neighbours = [paths[i - 1] if i > 0 else None, paths[i + 1] if i + 1 < len(paths) else None]
-        mode = replaygain_mode(self.settings["replaygain"], path, neighbours, self.shuffle_enabled,
-                               self.settings["audio_exclusive"] and EXCLUSIVE_AUDIO_SUPPORTED)
-        set_prop(self.player, "replaygain", mode)
-        return mode
-
-    def open_user_shader_folder(self):
-        """Create the shaders folder if needed (only on this click) and open it in Explorer."""
-        folder = self.user_shader_folder()
-        try:
-            os.makedirs(folder, exist_ok=True)
-        except OSError:
-            log.warning("Could not create %s", folder, exc_info=True)
-            self._status("The shaders folder cannot be created here (the ALMP folder is read-only).")
-            return False
-        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
-        return True
-
-    def set_log_mode(self, mode):
-        """Settings > Privacy > Log. Used when ALMP closes (and at the next start)."""
-        self.settings["log_mode"] = mode
-        update_settings(log_mode=mode)
-
-    def set_subtitle_background(self, on):
-        self.settings["subtitle_background"] = bool(on)
-        update_settings(subtitle_background=bool(on))
-        for k, v in subtitle_background_options(on).items():
-            set_prop(self.player, k, v)
-
     def set_resume_long_files(self, on):
         self.settings["resume_long_files"] = bool(on)
         update_settings(resume_long_files=bool(on))
@@ -1638,32 +933,6 @@ class MediaWindow(QMainWindow):
             act.setChecked(mode == self._video_size)
             act.triggered.connect(lambda checked=False, m=mode: self.set_video_size(m))
 
-    def _fill_picture_menu(self, menu):
-        """8.6.0: brightness, contrast and gamma in small steps, with Reset. Only for this file."""
-        names = {"brightness": ("Brighter", "Darker"), "contrast": ("More contrast", "Less contrast"),
-                 "gamma": ("Gamma up (lighter midtones)", "Gamma down (darker midtones)")}
-        for i, prop in enumerate(PICTURE_PROPERTIES):
-            if i:
-                menu.addSeparator()
-            up, down = names[prop]
-            value = self._picture.get(prop, 0)
-            now = f"  (now {value:+d})" if value else ""
-            menu.addAction(up + now, lambda checked=False, p=prop: self.step_picture(p, 1))
-            menu.addAction(down, lambda checked=False, p=prop: self.step_picture(p, -1))
-        menu.addSeparator()
-        reset = menu.addAction("Reset picture", lambda: self._reset_picture())
-        reset.setEnabled(any(self._picture.values()))
-
-    def step_picture(self, prop, delta):
-        """One small step of brightness / contrast / gamma for the video that is playing."""
-        if prop not in self._picture:
-            return None
-        value = picture_step(self._picture[prop], delta)
-        if set_prop(self.player, prop, value):
-            self._picture[prop] = value
-        self._status(picture_text(self._picture), announce=True)
-        return self._picture[prop]
-
     def _fill_sync_menu(self, menu):
         """8.6.0: sound and subtitles 0.1 s later / earlier, with Reset. Only for this file."""
         texts = {"audio": ("Sound later (+0.1 s)", "Sound earlier (-0.1 s)", "Reset sound sync"),
@@ -1714,15 +983,6 @@ class MediaWindow(QMainWindow):
         self._status(("Next frame" if direction > 0 else "Previous frame") + " (paused). Space plays on; "
                      ". and , step again.")
         return True
-
-    def _reset_picture(self, announce=True):
-        """Back to the picture as it is in the file (menu Reset, and every new file)."""
-        changed = [p for p, v in self._picture.items() if v]
-        for prop in changed:
-            set_prop(self.player, prop, 0)
-            self._picture[prop] = 0
-        if announce:
-            self._status(picture_text(self._picture), announce=True)
 
     def show_video_menu(self, pos):
         """Right-click on the video or album art."""
@@ -2395,146 +1655,6 @@ class MediaWindow(QMainWindow):
         b = self.add_media_button
         menu.popup(b.mapToGlobal(QPoint(0, b.height())))
 
-    # ------------------------------------------------------------------ sleep timer
-    def _fill_sleep_menu(self, sleep_menu):
-        left = self._sleep_minutes_left()
-        if left:
-            info = sleep_menu.addAction(f"Time left: {left} min")
-            info.setEnabled(False)
-            sleep_menu.addAction("+15 minutes", self.extend_sleep_timer)
-            sleep_menu.addSeparator()
-        elif self._sleep_end_of_track:
-            info = sleep_menu.addAction("Stops at the end of this track")
-            info.setEnabled(False)
-            sleep_menu.addSeparator()
-        off = sleep_menu.addAction("Off")
-        off.setCheckable(True)
-        off.setChecked(self._sleep_minutes == 0 and not self._sleep_end_of_track)
-        off.triggered.connect(lambda checked=False: self.set_sleep_timer(0))
-        eot = sleep_menu.addAction("At the end of this track")
-        eot.setCheckable(True)
-        eot.setChecked(self._sleep_end_of_track)
-        eot.triggered.connect(lambda checked=False: self.set_sleep_end_of_track())
-        for label, minutes in (("5 minutes", 5), ("15 minutes", 15), ("30 minutes", 30),
-                               ("45 minutes", 45), ("1 hour", 60), ("1 hour 30 minutes", 90), ("2 hours", 120)):
-            act = sleep_menu.addAction(label)
-            act.setCheckable(True)
-            act.setChecked(minutes == self._sleep_minutes)
-            act.triggered.connect(lambda checked=False, m=minutes: self.set_sleep_timer(m))
-        sleep_menu.addSeparator()
-        for label, action in (("When time is up: Pause playback", SLEEP_PAUSE), ("When time is up: Close ALMP", SLEEP_CLOSE)):
-            act = sleep_menu.addAction(label)
-            act.setCheckable(True)
-            act.setChecked(self._sleep_action == action)
-            act.triggered.connect(lambda checked=False, a=action: self.set_sleep_action(a))
-        fade = sleep_menu.addAction("Fade out during the last minute")
-        fade.setCheckable(True)
-        fade.setChecked(bool(self.settings["sleep_fade"]))
-        fade.triggered.connect(lambda checked: self.set_simple_setting("sleep_fade", bool(checked)))
-
-    def show_sleep_menu(self):
-        if self._is_fullscreen:
-            self._on_fs_activity()
-        menu = self._new_menu()
-        self._fill_sleep_menu(menu)
-        b = self.sleep_button
-        menu.popup(b.mapToGlobal(QPoint(0, b.height())))
-
-    def _sleep_minutes_left(self):
-        if self._sleep_minutes <= 0 or not self._sleep_timer.isActive():
-            return 0
-        return sleep_minutes_left(self._sleep_timer.remainingTime())
-
-    def _update_sleep_button(self):
-        on = self._sleep_minutes > 0 or self._sleep_end_of_track
-        self.sleep_button.setIcon(make_icon("clock", accent(self._high_contrast) if on else icon_color(self._high_contrast), ICON_PX))
-        if self._sleep_end_of_track:
-            self.sleep_button.setToolTip("Sleep timer on: playback stops at the end of this track")
-        elif on:
-            what = "close ALMP" if self._sleep_action == SLEEP_CLOSE else "pause playback"
-            self.sleep_button.setToolTip(f"Sleep timer on: will {what} in {self._sleep_minutes_left()} min")
-        else:
-            self.sleep_button.setToolTip("Sleep timer")
-        self.sleep_button.setAccessibleName("Sleep timer, on" if on else "Sleep timer, off")
-
-    def set_sleep_action(self, action):
-        """Only changes WHAT happens; a running countdown keeps its time."""
-        self._sleep_action = action
-        self._update_sleep_button()
-        what = "close." if action == SLEEP_CLOSE else "pause playback."
-        left = self._sleep_minutes_left()
-        if left:
-            self._status(f"Sleep timer: in {left} min ALMP will {what}")
-        else:
-            self._status("When the sleep timer ends, ALMP will " + what)
-
-    def set_sleep_timer(self, minutes):
-        self._sleep_minutes = minutes
-        self._sleep_end_of_track = False
-        self._sleep_timer.stop()
-        self._sleep_tip_timer.stop()
-        self._stop_fade()
-        if minutes > 0:
-            self._sleep_timer.start(minutes * 60 * 1000)
-            self._sleep_tip_timer.start()
-            self._fade_timer.start()
-            if self._sleep_action == SLEEP_CLOSE:
-                self._status(f"Sleep timer set: ALMP will close in {minutes} minutes.", announce=True)
-            else:
-                self._status(f"Sleep timer set: playback will pause in {minutes} minutes.", announce=True)
-        else:
-            self._status("Sleep timer is off.", announce=True)
-        self._update_sleep_button()
-
-    def set_sleep_end_of_track(self):
-        self.set_sleep_timer(0)
-        self._sleep_end_of_track = True
-        self._drop_prefetch()
-        self._update_sleep_button()
-        self._status("Sleep timer: playback stops at the end of this track.", announce=True)
-
-    def extend_sleep_timer(self):
-        if not self._sleep_timer.isActive():
-            return
-        new_ms = extend_sleep_ms(self._sleep_timer.remainingTime(), 15)
-        self._sleep_timer.start(new_ms)
-        self._sleep_minutes = max(1, new_ms // 60000)
-        self._stop_fade()
-        self._fade_timer.start()
-        self._update_sleep_button()
-        self._status(f"Sleep timer: {self._sleep_minutes_left()} min left.")
-
-    def _apply_sleep_fade(self):
-        if not self._sleep_timer.isActive() or not self.player:
-            self._fade_timer.stop()
-            return
-        if not self.settings["sleep_fade"]:
-            return
-        factor = sleep_fade_factor(self._sleep_timer.remainingTime())
-        if factor < 1.0:
-            try:
-                self.player.volume = self.volume_slider.value() * factor
-            except Exception:          # noqa: BLE001
-                log.debug("Fade step failed", exc_info=True)
-
-    def _stop_fade(self):
-        self._fade_timer.stop()
-        self.change_volume()                    # back to the slider's volume
-
-    def _sleep_timer_fired(self):
-        self._sleep_minutes = 0
-        self._sleep_tip_timer.stop()
-        self._fade_timer.stop()
-        self._update_sleep_button()
-        if self._sleep_action == SLEEP_CLOSE:
-            self.close()
-            return
-        self._set_mpv_pause(True)
-        self._set_play_ui(False)
-        self.change_volume()
-        self._status("Sleep timer: playback paused.", announce=True)
-        self._update_media_controls()
-
     # ------------------------------------------------------------------ playlist file save / open
     def save_playlist_m3u(self):
         if not self.store:
@@ -2830,157 +1950,28 @@ class MediaWindow(QMainWindow):
         QTimer.singleShot(0, self._sync_video_overlays)
         super().resizeEvent(event)
 
-    # ------------------------------------------------------------------ Run at Startup
-    def check_startup_state(self):
-        if sys.platform == "win32":
-            on = pw.WIN_SHORTCUT.exists()
-            self._set_startup_box(on)
-            if on and is_compiled() and APP_EXE_PATH:
-                threading.Thread(target=pw.repair_startup_shortcut, args=(APP_EXE_PATH,), daemon=True).start()
-            if is_compiled() and APP_EXE_PATH:
-                threading.Thread(target=pw.refresh_menu_entries, args=(APP_EXE_PATH,), daemon=True).start()
-                # 8.6.3: Start-menu entry, on by default (not on a USB stick); follows a moved ALMP folder
-                threading.Thread(target=winidentity.on_start,
-                                 args=(APP_EXE_PATH, bool(self.settings.get("start_menu_entry", True))),
-                                 daemon=True).start()
-            pw.remove_legacy_run_value()
-        else:
-            on = False
-            if LINUX_DESKTOP_FILE.exists():
-                try:
-                    on = sys.executable in LINUX_DESKTOP_FILE.read_text(encoding="utf-8")
-                except OSError:
-                    on = False
-            self._set_startup_box(on)
-
-    def _set_startup_box(self, checked):
-        self.startup_checkbox.blockSignals(True)
-        self.startup_checkbox.setChecked(checked)
-        self.startup_checkbox.blockSignals(False)
-
-    def toggle_startup(self, checked):
-        if not is_compiled():
-            self._set_startup_box(False)
-            with self._modal():
-                QMessageBox.warning(self, "Notice", "Run at Startup only works in the compiled .exe version.")
-            return
-        exe_path = APP_EXE_PATH
-        if not exe_path or not os.path.isfile(exe_path):
-            self._set_startup_box(False)
-            with self._modal():
-                QMessageBox.warning(self, "Notice", "Could not locate ALMP.exe, so Run at Startup was not changed.")
-            return
-
-        if sys.platform == "win32":
-            if checked:
-                if self._startup_busy:
-                    return
-                self._startup_busy = True
-                self.startup_checkbox.setEnabled(False)
-                self._status("Adding ALMP to Windows startup...")
-                bridge = self._bridge
-
-                def work():
-                    try:
-                        ok, details = pw.write_startup_shortcut(exe_path)
-                    except Exception as e:          # noqa: BLE001
-                        ok, details = False, str(e)
-                    try:
-                        bridge.startup_done.emit(ok, details)
-                    except RuntimeError:
-                        pass          # the window was closed meanwhile
-
-                threading.Thread(target=work, daemon=True).start()
-            else:
-                try:
-                    pw.remove_startup_shortcut()
-                    self._status("ALMP removed from Windows startup.")
-                except OSError as e:
-                    log.exception("Could not remove the startup shortcut")
-                    self._set_startup_box(True)
-                    with self._modal():
-                        QMessageBox.critical(self, "Startup Error", f"Could not remove ALMP from Windows startup:\n{e}")
-        else:
-            try:
-                if checked:
-                    LINUX_AUTOSTART_DIR.mkdir(parents=True, exist_ok=True)
-                    LINUX_DESKTOP_FILE.write_text(
-                        "[Desktop Entry]\nType=Application\nName=ALMP\n"
-                        f'Exec="{exe_path}"\nTerminal=false\n', encoding="utf-8")
-                    self._status("App set to run at Linux startup.")
-                else:
-                    if LINUX_DESKTOP_FILE.exists():
-                        LINUX_DESKTOP_FILE.unlink()
-                    self._status("App removed from Linux startup.")
-            except OSError as e:
-                log.exception("Autostart change failed")
-                self._set_startup_box(not checked)
-                with self._modal():
-                    QMessageBox.critical(self, "Autostart Error", f"Failed to modify startup settings: {e}")
-
-    def _on_startup_result(self, ok, details):
-        self._startup_busy = False
-        self.startup_checkbox.setEnabled(True)
-        if ok:
-            self._set_startup_box(True)
-            self._status("ALMP will now start when you sign in to Windows.")
-            return
-        log.warning("Run at Startup failed: %s", details)
-        self._set_startup_box(False)
-        self._status("Run at Startup could not be turned on.")
-        if not self._closing:
-            with self._modal():
-                QMessageBox.warning(
-                    self, "Run at Startup",
-                    "Windows did not allow ALMP to add itself to startup, so nothing was changed.\n\n"
-                    "This can happen on school or office computers. "
-                    "Details were saved in almp.log.")
-
     # ------------------------------------------------------------------ album art
-    @staticmethod
-    def _load_album_art(file_path):
-        return MediaWindow._read_audio_file(file_path)[0]
+    def _show_track_art(self, info):
+        """Cover (or ALMP's logo) and the header's sound format of the playing music track."""
+        self._tag_format = info.fmt if info is not None else None
+        self._format_path = None                  # the format text is worked out again with it
+        image = info.image if info is not None else None
+        if image is not None and not image.isNull():
+            self.audio_art_label.setPixmap(QPixmap.fromImage(image).scaled(
+                self.video.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+        else:
+            side = max(160, min(self.video.width(), self.video.height()) // 3)
+            self.audio_art_label.setPixmap(logo_pixmap(side))
 
-    @staticmethod
-    def _read_audio_file(file_path):
-        """(album art pixmap or None, (bits, sample rate) or None) from the playing track's own tags.
-        One read of one file; never used for the playlist."""
-        info = None
-        try:
-            from mutagen import File as MutagenFile
-            audio = MutagenFile(file_path)
-            if audio is None:
-                return None, None
-            ai = getattr(audio, "info", None)
-            bits = getattr(ai, "bits_per_sample", None)
-            rate = getattr(ai, "sample_rate", None)
-            info = (bits if isinstance(bits, int) and bits > 0 else None,
-                    rate if isinstance(rate, int) and rate > 0 else None)
-            art_data = None
-            tags = getattr(audio, "tags", None)
-            pics = []
-            try:
-                from mutagen.id3 import ID3
-                if isinstance(tags, ID3):
-                    pics = tags.getall("APIC")     # covers saved as "APIC:Cover", "APIC:Front" and so on
-            except Exception:          # noqa: BLE001
-                pics = []
-            if pics:
-                front = [p for p in pics if getattr(p, "type", None) == 3]
-                art_data = (front or pics)[0].data
-            elif tags is not None and 'APIC:' in tags:
-                art_data = tags['APIC:'].data
-            elif hasattr(audio, 'pictures') and len(audio.pictures) > 0:
-                art_data = audio.pictures[0].data
-            elif tags is not None and 'covr' in tags:
-                art_data = bytes(tags['covr'][0])
-            if art_data:
-                image = QImage.fromData(art_data)
-                if not image.isNull():
-                    return QPixmap.fromImage(image), info
-        except Exception:          # noqa: BLE001 - a broken tag only means "no picture"
-            log.debug("No album art for %s", file_path, exc_info=True)
-        return None, info
+    def _on_track_info(self, info):
+        """The worker read a track: show it if that track is still the one playing."""
+        path = self.current_path
+        if not path or not is_audio_path(path) or source_file(path) != info.path:
+            return                                # the user went on meanwhile: keep it cached only
+        self._show_track_art(info)
+        if isinstance(self.media_controls, LinuxMediaControls):
+            self._update_media_controls()
 
     # ------------------------------------------------------------------ volume / speed
     def change_volume(self, *_args):
@@ -2998,423 +1989,6 @@ class MediaWindow(QMainWindow):
                 self.player.speed = parse_speed(text)
             except Exception:          # noqa: BLE001
                 log.exception("Could not set the speed to %r", text)
-
-    # ------------------------------------------------------------------ clear / remove / delete
-    def clear_playlist(self):
-        self._remember_position()
-        self.cancel_scan(quiet=True)
-        self._scan_queue.clear()
-        self._pending.clear()
-        self._chunk_running = False
-        self._autoplay_pending = True
-        self._ext_play_key = None
-        self._removed_played_count = 0
-        self.track_timer.stop()
-        self.search_edit.clear()        # an old search must not hide the files added next
-        self.model.clear()
-        self.queue.clear()
-        self._played_paths.clear()
-        self._history.clear()
-        self.progress_slider.setValue(0)
-        self.progress_slider.setMaximum(0)
-        self._set_play_ui(False)
-        self.audio_art_label.hide()
-        self._status("Playlist cleared. Drag & drop files to start again.", announce=True)
-        self._update_playlist_count()
-        self.welcome_widget.show()
-        self.welcome_widget.raise_()
-        if self.player:
-            try:
-                self.player.stop()
-            except Exception:          # noqa: BLE001
-                log.debug("stop failed", exc_info=True)
-        self._update_media_controls()
-
-    def _selected_source_row(self):
-        ix = self.playlist.currentIndex()
-        if not ix.isValid():
-            sel = self.playlist.selectionModel().selectedIndexes() if self.playlist.selectionModel() else []
-            if not sel:
-                return -1
-            ix = sel[0]
-        return self.model.source_row(ix.row())
-
-    def _after_current_removed(self, row=-1):
-        """The track that was playing left the list (it was at `row`): stop it and go on with the
-        track that took its place (or a random one with Shuffle, or the "Play next" one)."""
-        if self.player:
-            try:
-                self.player.stop()
-            except Exception:          # noqa: BLE001
-                log.debug("stop failed", exc_info=True)
-        self.audio_art_label.hide()
-        self._set_play_ui(False)
-        self.progress_slider.setValue(0)
-        self.progress_slider.setMaximum(1)
-        self.track_timer.stop()
-        self._end_event_pending = False
-        if self.store:
-            if self._play_queued():
-                return
-            if self.shuffle_enabled or row < 0:
-                self.next_track()
-            else:
-                self.play_index(row if row < len(self.store) else 0)
-        else:
-            self.welcome_widget.show()
-            self.welcome_widget.raise_()
-            self._update_media_controls()
-
-    def _selected_source_rows(self):
-        """Source rows of every selected item, in list order (the current item if none is selected)."""
-        sm = self.playlist.selectionModel()
-        rows = sorted({self.model.source_row(ix.row()) for ix in sm.selectedRows()}) if sm else []
-        rows = [r for r in rows if r >= 0]
-        if not rows:
-            r = self._selected_source_row()
-            rows = [r] if r >= 0 else []
-        return rows
-
-    def _copy_selected_paths(self):
-        paths = [self.store.paths[r] for r in self._selected_source_rows()]
-        QGuiApplication.clipboard().setText("\r\n".join(paths))
-        self._status(f"Copied {len(paths)} file paths")
-
-    def _remove_rows(self, rows, announce=True):
-        """Remove several items at once (the files are kept). Returns their paths."""
-        rows = sorted(set(rows))
-        cur = self.current_index
-        i = bisect.bisect_left(rows, cur)
-        was_current = cur >= 0 and i < len(rows) and rows[i] == cur
-        next_src = cur - i                    # the track that moves up into the playing one's place
-        first_view = self.model.view_row(rows[0]) if rows else -1
-        paths = self.model.remove_sources(rows)
-        if paths and self.queue:
-            gone = set(paths)
-            self.queue[:] = [p for p in self.queue if p not in gone]
-        self._update_playlist_count()
-        if announce:
-            self._status(f"Removed {len(paths)} items from the list (the files are kept)", announce=True)
-        n = self.model.rowCount()
-        if n:
-            self.playlist.setCurrentIndex(self.model.index(min(max(first_view, 0), n - 1)))
-        if was_current:
-            self._after_current_removed(next_src)
-        return paths
-
-    def _delete_key_rows(self):
-        """Rows the Delete key acts on: the selected items; if none are selected, the one playing now."""
-        sm = self.playlist.selectionModel()
-        rows = sorted({self.model.source_row(ix.row()) for ix in sm.selectedRows()}) if sm else []
-        rows = [r for r in rows if r >= 0]
-        if not rows and 0 <= self.current_index < len(self.store):
-            rows = [self.current_index]
-        return rows
-
-    def delete_key(self, permanent=False):
-        """Delete (remove from the list) / Shift+Delete (delete the file, asks first), from anywhere."""
-        if self._dialog_active:
-            return
-        rows = self._delete_key_rows()
-        if not rows:
-            self._status("Nothing selected or playing to " + ("delete" if permanent else "remove"))
-            return
-        if permanent:
-            self.delete_selected_file(rows=rows)
-        else:
-            self.remove_from_playlist(rows=rows)
-
-    def remove_from_playlist(self, *, rows=None):
-        rows = self._selected_source_rows() if rows is None else list(rows)
-        if not rows:
-            with self._modal():
-                QMessageBox.warning(self, "Remove from List", "Please select a file to remove.")
-            return
-        if len(rows) > 1:
-            self._remove_rows(rows)
-            return
-        src = rows[0]
-        view_row = self.model.view_row(src)
-        was_current = src == self.current_index
-        path = self.model.remove_source(src)
-        if path in self.queue:
-            self.queue.remove(path)
-        self._update_playlist_count()
-        self._status(f"Removed from list: {Path(path).name}")
-        # keep the selection on the next item so pressing Delete again removes the next one
-        n = self.model.rowCount()
-        if n:
-            self.playlist.setCurrentIndex(self.model.index(min(view_row, n - 1)))
-        if was_current:
-            self._after_current_removed(src)
-
-    def _set_mpv_pause(self, value):
-        if not self.player:
-            return
-        try:
-            if sys.platform != "win32":
-                self.player.command_async("set", "pause", "yes" if value else "no")
-            else:
-                self.player.pause = value
-        except Exception:          # noqa: BLE001
-            try:
-                self.player.pause = value
-            except Exception:          # noqa: BLE001
-                log.debug("pause failed", exc_info=True)
-
-    def _wait_until_idle(self, timeout_ms=1000):
-        """After stop(), mpv closes the file a moment later. Wait for that (up to 1 s) so Windows does
-        not refuse the delete with "file in use". The window keeps painting meanwhile; clicks and
-        keys wait until this is done (no time.sleep on the window thread)."""
-        if not self.player:
-            return
-        deadline = time.monotonic() + timeout_ms / 1000.0
-
-        def idle():
-            try:
-                return bool(self.player.idle_active)
-            except Exception:          # noqa: BLE001
-                return True
-
-        if idle():
-            return
-        loop = QEventLoop()
-        timer = QTimer()
-        timer.setInterval(30)
-        timer.timeout.connect(lambda: loop.quit() if (idle() or time.monotonic() >= deadline) else None)
-        timer.start()
-        loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-        timer.stop()
-
-    def delete_selected_file(self, *, rows=None):
-        rows = self._selected_source_rows() if rows is None else list(rows)
-        if not rows:
-            with self._modal():
-                QMessageBox.warning(self, "Delete File", "Please select a file in the playlist to delete.")
-            return
-        if len(rows) > 1:
-            self._delete_files(rows)
-            return
-        src = rows[0]
-        path = self.store.paths[src]
-        if not path or not os.path.exists(path):
-            self._status("File no longer exists.")
-            return
-        was_fullscreen = self._is_fullscreen
-        was_playing = False
-        if self.player:
-            try:
-                was_playing = not bool(self.player.pause) and not self.player.idle_active
-                if was_playing:
-                    self._set_mpv_pause(True)
-            except Exception:          # noqa: BLE001
-                log.exception("Could not pause before delete")
-        self.video.setMouseTracking(True)
-
-        has_bin = pw.recycle_bin_available(path)
-        name = screen_text(Path(path).name)
-        if has_bin:
-            title = "Delete File"
-            message = f"Send this file to the {BIN}?\n\n{name}\n\nYou can restore it from the {BIN} later."
-        else:
-            title = "Delete File Permanently?"
-            message = (
-                f"This drive has no {BIN} (for example a USB stick, memory card or network drive).\n\n"
-                f"The file will be deleted PERMANENTLY and cannot be restored:\n\n{name}\n\n"
-                "Delete it anyway?"
-            )
-        with self._modal():
-            # Stay in fullscreen: the dialog is always-on-top, and the controls and cursor stay visible.
-            dialog = CustomConfirmDialog(self, title, message,
-                                         yes_text="Yes, delete" if not has_bin else f"Yes, to {BIN}")
-            dialog.setModal(True)
-            reply = dialog.exec()
-            dialog.deleteLater()
-        if was_fullscreen:
-            self.video.setFocus()
-        if reply != QDialog.DialogCode.Accepted:
-            if was_playing and self.player:
-                self._set_mpv_pause(False)
-                self._set_play_ui(True)
-            return
-        src = self.store.index_of(path, hint=src)
-        if src < 0:
-            self._status("The selected file is no longer in the playlist.")
-            return
-        is_currently_playing = (src == self.current_index)
-        resume_at = None
-        if is_currently_playing and self.player:
-            try:
-                resume_at = self.player.time_pos
-                self.player.stop()
-            except Exception:          # noqa: BLE001
-                log.exception("Could not stop playback before delete")
-            self._wait_until_idle()
-
-        self._status("Deleting...")
-        hwnd = 0
-        try:
-            hwnd = int(self.winId())
-        except (RuntimeError, TypeError):
-            pass
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            result = pw.send_to_recycle_bin(path, permanent=not has_bin, hwnd=hwnd)
-        finally:
-            QApplication.restoreOverrideCursor()
-        if result != pw.DELETE_OK:
-            if result == pw.DELETE_CANCELLED:
-                self._status(f"Not deleted: {name}")
-            else:
-                self._status(f"Could not delete: {name}")
-                with self._modal():
-                    QMessageBox.critical(self, "Delete Error",
-                                         f"Could not delete this file. It was not changed:\n{path}")
-            if is_currently_playing:
-                if was_playing or resume_at:
-                    self.play_index(src, start=resume_at)        # carry on where it was
-                    if not was_playing:
-                        self._set_mpv_pause(True)
-                        self._set_play_ui(False)
-            elif was_playing and self.player:
-                self._set_mpv_pause(False)
-                self._set_play_ui(True)
-            return
-
-        self.model.remove_source(src)
-        if path in self.queue:
-            self.queue.remove(path)
-        self._update_playlist_count()
-        self._status(f"File sent to {BIN}: {name}" if has_bin else f"File deleted permanently: {name}", announce=True)
-        if is_currently_playing:
-            self._after_current_removed(src)
-        elif was_playing and self.player:
-            self._set_mpv_pause(False)
-            self._set_play_ui(True)
-
-    def _pause_for_question(self):
-        """Pause while a question is shown. Returns True if it was playing."""
-        if not self.player:
-            return False
-        try:
-            playing = not bool(self.player.pause) and not self.player.idle_active
-            if playing:
-                self._set_mpv_pause(True)
-            return playing
-        except Exception:          # noqa: BLE001
-            log.exception("Could not pause before delete")
-            return False
-
-    def _delete_files(self, rows):
-        """Delete several selected files: one question, then each file to the Recycle Bin (or
-        permanently on drives without one, which the question says plainly)."""
-        paths = [self.store.paths[r] for r in rows]
-        paths = [p for p in paths if p and os.path.exists(p)]
-        if not paths:
-            self._status("These files no longer exist.")
-            return
-        was_fullscreen = self._is_fullscreen
-        was_playing = self._pause_for_question()
-        self.video.setMouseTracking(True)
-
-        n = len(paths)
-        no_bin = {p for p in paths if not pw.recycle_bin_available(p)}
-        names = screen_text("\n".join(Path(p).name for p in paths[:5]))
-        if n > 5:
-            names += f"\n... and {n - 5} more"
-        if not no_bin:
-            title = f"Delete {n} Files"
-            message = (f"Send these {n} files to the {BIN}?\n\n{names}\n\n"
-                       f"You can restore them from the {BIN} later.")
-            yes_text = f"Yes, to {BIN}"
-        else:
-            if len(no_bin) == n:
-                title = f"Delete {n} Files Permanently?"
-                which = f"These {n} files are"
-                rest = ""
-            else:
-                title = f"Delete {n} Files?"
-                which = f"{len(no_bin)} of these {n} files are"
-                rest = f" The others go to the {BIN}."
-            message = (f"{which} on a drive with no {BIN} (for example a USB stick, memory card or "
-                       f"network drive). They will be deleted PERMANENTLY and cannot be restored.{rest}"
-                       f"\n\n{names}\n\nDelete them anyway?")
-            yes_text = "Yes, delete"
-        with self._modal():
-            dialog = CustomConfirmDialog(self, title, message, yes_text=yes_text)
-            dialog.setModal(True)
-            reply = dialog.exec()
-            dialog.deleteLater()
-        if was_fullscreen:
-            self.video.setFocus()
-        if reply != QDialog.DialogCode.Accepted:
-            if was_playing and self.player:
-                self._set_mpv_pause(False)
-                self._set_play_ui(True)
-            return
-
-        playing_path = self.current_path
-        playing_hit = playing_path in set(paths)
-        resume_at = None
-        if playing_hit and self.player:
-            try:
-                resume_at = self.player.time_pos
-                self.player.stop()
-            except Exception:          # noqa: BLE001
-                log.exception("Could not stop playback before delete")
-            self._wait_until_idle()
-
-        self._status(f"Deleting {n} files...")
-        hwnd = 0
-        try:
-            hwnd = int(self.winId())
-        except (RuntimeError, TypeError):
-            pass
-        deleted, failed, cancelled = [], [], False
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            for p in paths:
-                result = pw.send_to_recycle_bin(p, permanent=p in no_bin, hwnd=hwnd)
-                if result == pw.DELETE_OK:
-                    deleted.append(p)
-                elif result == pw.DELETE_CANCELLED:
-                    cancelled = True
-                    break
-                else:
-                    failed.append(p)
-        finally:
-            QApplication.restoreOverrideCursor()
-
-        rows_gone = [r for r in (self.store.index_of(p) for p in deleted) if r >= 0]
-        if rows_gone:
-            self._remove_rows(rows_gone, announce=False)     # plays the next track if the playing one went
-        if playing_hit and playing_path not in deleted:
-            src = self.store.index_of(playing_path)
-            if src >= 0 and (was_playing or resume_at):
-                self.play_index(src, start=resume_at)            # it was not deleted: carry on
-                if not was_playing:
-                    self._set_mpv_pause(True)
-                    self._set_play_ui(False)
-        elif not playing_hit and was_playing and self.player:
-            self._set_mpv_pause(False)
-            self._set_play_ui(True)
-
-        recycled = sum(1 for p in deleted if p not in no_bin)
-        parts = []
-        if recycled:
-            parts.append(f"{recycled} sent to the {BIN}")
-        if len(deleted) - recycled:
-            parts.append(f"{len(deleted) - recycled} deleted permanently")
-        if cancelled:
-            parts.append(f"{n - len(deleted) - len(failed)} not deleted (cancelled)")
-        if failed:
-            parts.append(f"{len(failed)} could not be deleted")
-        self._status("Files: " + ", ".join(parts or ["none deleted"]), announce=True)
-        if failed:
-            shown = "\n".join(failed[:5]) + (f"\n... and {len(failed) - 5} more" if len(failed) > 5 else "")
-            with self._modal():
-                QMessageBox.critical(self, "Delete Error",
-                                     f"Could not delete {len(failed)} of the files. They were not changed:\n\n{shown}")
 
     # ------------------------------------------------------------------ progress
     def toggle_time_display(self):
@@ -3521,54 +2095,24 @@ class MediaWindow(QMainWindow):
         super().mouseMoveEvent(event)
 
     # ------------------------------------------------------------------ fullscreen
+    # 8.7.0: the fullscreen bar and drawer live in FullscreenOverlay (almp/fullscreen.py); these names stay
+    # as thin forwarders for the rest of the window, the tests and tools/linux_smoke.py.
+    @property
+    def _fs_drawer_wanted(self):
+        return self.fs_overlay.drawer_wanted
+
+    @_fs_drawer_wanted.setter
+    def _fs_drawer_wanted(self, value):
+        self.fs_overlay.drawer_wanted = bool(value)
+
     def _enter_fullscreen_ui(self):
-        bar = self.control_panel_widget
-        if bar.parent() is self:
-            return
-        sizes = self.splitter.sizes()
-        self._pre_fs_split = sizes if len(sizes) == 2 and sizes[1] > 0 else None
-        self.left_layout.removeWidget(bar)
-        bar.setParent(self)
-        bar.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        bar.hide()
-        self.right_panel.setParent(self)
-        self.right_panel.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        self.right_panel.hide()
-        self.playlist_toggle_button.show()
-        self.fs_close_button.show()
-        self._update_fs_button()
-        if self._bar_mode:
-            self._apply_bar_mode(self._bar_mode)       # room for the three fullscreen buttons
+        self.fs_overlay.enter_ui()
 
     def _exit_fullscreen_ui(self):
-        bar = self.control_panel_widget
-        if bar.parent() is not self:
-            return
-        self.left_layout.addWidget(bar)
-        bar.show()
-        self.splitter.addWidget(self.right_panel)
-        self.right_panel.setVisible(self._panel_wanted)
-        if self._panel_wanted and self._pre_fs_split:
-            # 8.6.1: the playlist gets back the width it had (Qt gave it a new one: the control bar then
-            # changed between two rows and one row after a fullscreen round trip).
-            self.splitter.setSizes(self._pre_fs_split)
-        self.fs_close_button.hide()
-        self._update_fs_button()
-        if self._bar_mode:
-            self._apply_bar_mode(self._bar_mode)
+        self.fs_overlay.exit_ui()
 
     def _layout_overlay(self):
-        bar = self.control_panel_widget
-        if bar.parent() is not self:
-            return
-        W, H = self.width(), self.height()
-        dw = self._drawer_width()
-        h = bar.sizeHint().height()
-        bar.setGeometry(0, max(0, H - h), max(300, W - dw), h)
-        if dw:
-            self.right_panel.setGeometry(W - dw, 0, dw, H)
-            self.right_panel.raise_()
-        bar.raise_()
+        self.fs_overlay.layout()
 
     def _on_screen_added(self, scr):
         scr.geometryChanged.connect(lambda _g: self._display_timer.start())
@@ -3576,139 +2120,10 @@ class MediaWindow(QMainWindow):
         self._display_timer.start()
 
     def _after_display_change(self):
-        if not self._is_fullscreen or self.control_panel_widget.parent() is not self:
-            return
-        log.info("Display changed while in fullscreen (%dx%d); controls are shown fresh on the next mouse move",
-                 self.width(), self.height())
-        # 8.6.3 (TV PC log, 2026-12-04): after the receiver re-synced the picture (1600x900 -> 853x640 and
-        # back), the drawer's own window stayed off its place while Qt thought all was fine; leaving and
-        # entering fullscreen fixed it. Do that rebuild here.
-        self._rebuild_fs_overlays()
-        self.control_panel_widget.hide()
-        self.right_panel.hide()
-        self.fullscreen_title_label.hide()
-        self._layout_overlay()
-
-    def _rebuild_fs_overlays(self):
-        """Put the control bar and the drawer back as leaving and entering fullscreen does, keeping the drawer
-        open or closed as the user left it. Their geometry is set to a dummy first, so the next layout
-        really moves their own windows (Qt skips a move to the place it thinks they already are)."""
-        if not self._is_fullscreen or self.control_panel_widget.parent() is not self:
-            return
-        wanted = self._fs_drawer_wanted
-        self.setUpdatesEnabled(False)
-        try:
-            self._exit_fullscreen_ui()
-            self._enter_fullscreen_ui()
-            for w in (self.control_panel_widget, self.right_panel):
-                g = w.geometry()
-                w.setGeometry(g.x() - 1, g.y() - 1, g.width() + 1, g.height() + 1)
-        finally:
-            self.setUpdatesEnabled(True)
-        self._fs_drawer_wanted = wanted
-
-    def _native_misplaced(self, w):
-        """Windows: True when the widget's own window is not where Qt has it (seen after a display change)."""
-        if sys.platform != "win32" or not w.isVisible() or not self.isVisible():
-            return False
-        try:
-            import ctypes
-            from ctypes import wintypes
-            u = ctypes.windll.user32
-            rc, rp = wintypes.RECT(), wintypes.RECT()
-            if not (u.GetWindowRect(int(w.winId()), ctypes.byref(rc))
-                    and u.GetWindowRect(int(self.winId()), ctypes.byref(rp))):
-                return False
-            dpr = self.devicePixelRatioF()
-            g = w.geometry()
-            want = (g.x() * dpr, g.y() * dpr, g.width() * dpr, g.height() * dpr)
-            got = (rc.left - rp.left, rc.top - rp.top, rc.right - rc.left, rc.bottom - rc.top)
-            return any(abs(a - b) > 2 + dpr for a, b in zip(want, got, strict=True))
-        except Exception:          # noqa: BLE001
-            return False
-
-    @staticmethod
-    def _native_hidden(w):
-        """Windows: True when Qt thinks the widget is shown but its own window is hidden by Windows."""
-        if sys.platform != "win32" or not w.isVisible():
-            return False
-        try:
-            import ctypes
-            return not ctypes.windll.user32.IsWindowVisible(int(w.winId()))
-        except Exception:          # noqa: BLE001
-            return False
-
-    def _overlay_geometry_ok(self):
-        """True when the control bar sits on the bottom edge and the drawer (if shown) on the right edge."""
-        bar, W, H = self.control_panel_widget, self.width(), self.height()
-        g = bar.geometry()
-        dw = self._drawer_width()
-        if g.height() <= 0 or g.bottom() + 1 != H or g.width() != max(300, W - dw):
-            return False
-        if dw:
-            d = self.right_panel.geometry()
-            if d.width() != dw or d.right() + 1 != W or d.height() != H:
-                return False
-        return True
+        self.fs_overlay.after_display_change()
 
     def _show_fs_overlays(self):
-        bar = self.control_panel_widget
-        if self._is_fullscreen and (bar.parent() is not self or self.right_panel.parent() is not self):
-            # 8.6.3: something put the bar or the drawer back into the window layout while in fullscreen:
-            # they could then never be shown again until fullscreen was left (seen on a TV PC).
-            log.warning("Fullscreen controls were not in place (bar %s, drawer %s); repaired",
-                        bar.parent() is self, self.right_panel.parent() is self)
-            if bar.parent() is not self:
-                self._enter_fullscreen_ui()
-            else:
-                self.right_panel.setParent(self)
-                self.right_panel.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        if bar.parent() is not self:
-            return
-        wanted = self._fs_drawer_wanted
-        newly = (not bar.isVisible()) or (wanted != self.right_panel.isVisible())
-        if wanted:
-            self.right_panel.show()
-        else:
-            self.right_panel.hide()
-        bar.show()
-        stale = [w for w in (bar, self.right_panel) if self._native_hidden(w)]
-        if stale:
-            log.warning("Fullscreen controls were hidden by Windows (%s); shown again",
-                        ", ".join("bar" if w is bar else "playlist" for w in stale))
-            for w in stale:
-                w.hide()
-                w.show()
-        if (not newly and not getattr(self, "_fs_rebuilding", False)
-                and time.monotonic() - getattr(self, "_fs_place_checked_at", 0.0) > 0.5):
-            # 8.6.3: rebuild them when their own windows are not where Qt has them (at most twice a second).
-            self._fs_place_checked_at = time.monotonic()
-            off = [w for w in (bar, self.right_panel) if self._native_misplaced(w)]
-            if off:
-                log.warning("Fullscreen controls were off their place on screen (%s); rebuilt",
-                            ", ".join("bar" if w is bar else "playlist" for w in off))
-                self._fs_rebuilding = True
-                try:
-                    self._rebuild_fs_overlays()
-                    self._show_fs_overlays()
-                finally:
-                    self._fs_rebuilding = False
-                return
-        if newly or stale or not self._overlay_geometry_ok():
-            if not newly:
-                log.info("Fullscreen controls were out of place; laid out again")
-            self._layout_overlay()             # also raises both above the video
-            QTimer.singleShot(0, self._layout_fs_title)
-            self._fs_raised_at = time.monotonic()
-        elif time.monotonic() - getattr(self, "_fs_raised_at", 0.0) > 0.5:
-            # 8.6.3: keep both on top of the video picture (at most twice a second while the mouse moves).
-            if self.right_panel.isVisible():
-                self.right_panel.raise_()
-            bar.raise_()
-            self._fs_raised_at = time.monotonic()
-        if not bar.isVisible() or (wanted and not self.right_panel.isVisible()):
-            log.warning("Fullscreen controls did not appear (bar %s, drawer %s, drawer wanted %s)",
-                        bar.isVisible(), self.right_panel.isVisible(), wanted)
+        self.fs_overlay.show()
 
     def _keep_screen_on_if_paused(self):
         if not self._is_fullscreen or not self.player:
@@ -3768,9 +2183,7 @@ class MediaWindow(QMainWindow):
                 self.hide_timer.start()
                 return
         self._hide_cursor()
-        if self.control_panel_widget.parent() is self:
-            self.control_panel_widget.hide()
-            self.right_panel.hide()
+        self.fs_overlay.hide()
         self.fullscreen_title_label.hide()
         self.hide_timer.stop()
         self.video.setFocus()
@@ -4208,15 +2621,12 @@ class MediaWindow(QMainWindow):
         self._tag_format = None
         self.format_label.hide()
         if is_audio_path(path):
-            pixmap, self._tag_format = self._read_audio_file(source_file(path))   # .cue: its album file
+            # 8.7.0: read on the worker thread (a sleeping HDD or a network share no longer freezes the
+            # window); the logo shows until the cover is there. .cue tracks: their album file is read.
             self._sync_video_overlays()
-            if pixmap:
-                self.audio_art_label.setPixmap(pixmap.scaled(
-                    self.video.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation))
-            else:
-                side = max(160, min(self.video.width(), self.video.height()) // 3)
-                self.audio_art_label.setPixmap(logo_pixmap(side))
+            linux_panel = isinstance(self.media_controls, LinuxMediaControls)
+            info = self.track_info.request(source_file(path), want_tags=linux_panel, want_cover_file=linux_panel)
+            self._show_track_art(info)
             self.audio_art_label.show()
         else:
             self.audio_art_label.hide()
@@ -4396,7 +2806,7 @@ class MediaWindow(QMainWindow):
     def _handle_end_file(self, reason):
         if self._closing:
             return
-        replay, self._audio_fallback_replay = getattr(self, "_audio_fallback_replay", None), None
+        replay, self._audio_fallback_replay = self._audio_fallback_replay, None
         if replay and replay == self.current_path and 0 <= self.current_index < len(self.store):
             self.play_index(self.current_index)        # same track again, now through PipeWire
             return
@@ -4595,11 +3005,10 @@ class MediaWindow(QMainWindow):
         self.stop_background_work()
         if self.media_controls is not None:
             self.media_controls.stop()
-        if getattr(self, "_mpris_art_file", None):
-            try:
-                os.remove(self._mpris_art_file)          # the cover picture shown by the desktop's panel
-            except OSError:
-                pass
+        self.track_info.close()          # also deletes the cover pictures made for the desktop's panel
+        summary = self.fs_overlay.summary()
+        if summary:
+            log.info(summary)            # 8.7.0: shows on a TV PC whether the fullscreen repairs are still needed
         if self.player:
             try:
                 self.player.terminate()

@@ -5,25 +5,13 @@ A simple, free, offline media player for Windows built on mpv (libmpv): big clea
 high-contrast theme, huge playlists (100,000+ files with a streaming scan and virtual list), search, sleep timer,
 media keys, accessibility, TV-size start screen in fullscreen. Portable zip, no installer, no telemetry.
 
-- **Status:** v8.3.0 in preparation (first release with Linux: Windows zip + Linux tar.gz; nothing changes on
-  Windows). v8.2.10 released 2026-11-25 (Latest; seek bar lands where you click: exact seek on release,
-  python-mpv seek() defaults to keyframes; found by the Linux port's real-mouse tests). winget PR #488105 now
-  carries 8.2.10. A Linux port lives in ../ALMP-Linux (local only, not published yet).
-  v8.2.9 released 2026-11-24 ( Settings page readable in Windows light mode: the page in
-  the scroll area had the system palette; found by the Linux port, see ../ALMP-Linux). 
-  v8.2.8 released 2026-11-24 (one taskbar button when pinned: no own AppUserModelID;
-  full-width punctuation in file names drawn as ASCII by `media.screen_text`, which ended a ~14 s freeze).
-  Submitted to winget 2026-11-24 (microsoft/winget-pkgs PR #488105, multi-file manifests from the fork
-  alexbedca/winget-pkgs). Listed on the mpv wiki "Applications using mpv".
-  v8.2.7 released 2026-11-17 ( picture sharpening: built-in FSRCNNX in `shaders-builtin/`
-  for videos <= 720p, auto switch-off on dropped frames, E key, shader cache in Data; ReplayGain setting, Off by
-  default). v8.2.6 released 2026-11-17 (Settings is no longer modal, so the player's buttons work
-  while it is open, even in fullscreen; Settings is wide enough for every line). v8.2.5 released 2026-11-17 (select several playlist items to remove/delete, optional
-  user shaders from a `shaders` folder next to ALMP.exe). v8.2.4 released 2026-11-17 earlier the same day (subtitles on/off setting, all files in a Data folder next to
-  ALMP.exe + log auto-clean, All/Video/Audio filter, Ctrl+S saves what is shown, format text, gapless, exclusive
-  audio, upscaling levels, Releases link in About, fullscreen music controls fix). v8.2.3 released 2026-11-14. Public repo https://github.com/alexbedca/Alexbed-Light-Media-Player
-  (GPL-3.0-or-later). Release asset: `ALMP-vX.Y.Z-Portable.zip` + SHA-256. Not code-signed (SignPath declined
-  for now; see `SIGNING.md`).
+- **Status:** v8.7.0 built and tested, release pending (Windows + Linux, branch `almp-8.7-work`, local only,
+  not pushed): the 5 internal upgrades from the 2026-12 architecture review (background cover/tags, right-click
+  entries left alone, smaller pinned build, fullscreen.py, win_*.py mixins). Both downloads are built from
+  200a3cd; checked on Windows (installed copy), Debian/Ubuntu VMs and the real Linux Media PC (2026-12-08).
+  Alexander is testing the Windows zip on an offline PC; publish only after his go. Latest public release:
+  8.6.3 (2026-12-08, Windows + Linux, winget PR #500247 open). Public repo https://github.com/alexbedca/Alexbed-Light-Media-Player
+  (GPL-3.0-or-later). Release assets: `ALMP-vX.Y.Z-Portable.zip` + Linux tar.gz + SHA-256. Not code-signed.
 - **Next:** see `ROADMAP.md` (open items: bigger fullscreen drawer/text for TVs, Scoop submission, follow the
   winget PR; for every release also update the winget manifest: version, URL, SHA-256).
 - **Read first:** `README.md` (features, performance numbers, build), `ROADMAP.md`, `docs/release-notes/`,
@@ -36,7 +24,11 @@ main.py                   only starts the app
 almp/__init__.py          __version__ (single source of the version; plain X.Y.Z)
 almp/                     logic.py, store.py, naturalsort.py, settings.py, media.py, scanner.py (plain, tested logic);
                           playlist_model.py, player.py (mpv options), ui.py / widgets.py / dialogs.py (window),
-                          platform_win.py + smtc.py (Windows-only calls, all guarded), ipc.py (single instance)
+                          platform_win.py + smtc.py (Windows-only calls, all guarded), ipc.py (single instance);
+                          8.7.0: trackinfo.py (cover/format/tags on a worker thread), fullscreen.py
+                          (FullscreenOverlay: bar + drawer, state off/hidden/shown, repair counter),
+                          win_audio / win_picture / win_sleep / win_mediacontrols / win_delete / win_settings.py
+                          (parts of MediaWindow as mixins, methods moved unchanged), uiconst.py (shared constants)
 tests/                    pytest; Qt window tests run offscreen with mpv replaced by a stand-in
 tools/                    bench_playlist.py (public benchmark), bench_startup.py (open-time benchmark),
                           make_test_library.py, get_version.py
@@ -56,7 +48,8 @@ Set-/Remove-ALMP-Defaults.bat  shipped in the zip: default-player registration /
 - Benchmark: `python tools/bench_playlist.py --sizes 100000,250000 --disk-sizes 100000 --json my-pc.json`.
 - Open time: `python tools/bench_startup.py <video> [--exe main.dist\ALMP.exe] [--runs 5]` (close ALMP first;
   reads the "Start-up: window shown / playing after" lines in `%LOCALAPPDATA%\ALMP\almp.log`).
-- Build: `pip install nuitka`, then `Build-ALMP.bat`, then `Package-ALMP.bat`.
+- Build: `pip install -r requirements-build.txt` (exact pins), then `Build-ALMP.bat` (stops if the pins differ;
+  writes versions + libmpv SHA-256 to build.log and BUILD-INFO.txt), then `Package-ALMP.bat`.
 
 **Skills**
 - Release: use the claude.ai library skill **`anthropic-skills:almp-release`** (version bump, notes, build, merge,
@@ -87,6 +80,11 @@ One repo, one version: every release carries `ALMP-vX.Y.Z-Portable.zip` (Windows
   THERE, before publishing. Never start ALMP.exe from another folder (it re-points the right-click entries).
 
 ## Decisions and gotchas
+- **8.7.0:** entries (right-click, startup shortcut, Start-menu shortcut) are only re-pointed when the exe they point
+  at no longer exists, so a copy elsewhere no longer takes them over. The rule below stays until 8.7.0 is
+  installed everywhere (older builds still re-point).
+- **Tests that patch module names** must patch the module that uses them since the 8.7.0 split (e.g.
+  `win_delete.CustomConfirmDialog`, `win_audio.set_prop`, `win_mediacontrols.LinuxMediaControls`).
 - **Never start a copy of the built ALMP.exe outside the installed folder for a test** (e.g. a temp copy):
   at start ALMP re-points Alexander's Explorer right-click entries ("Play with ALMP") to whichever exe runs.
   If it happens, start the installed copy once (it points them back) and check HKCU\Software\Classes. Test
