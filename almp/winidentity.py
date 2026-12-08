@@ -208,14 +208,19 @@ def set_shortcut(exe, on, environ=None):
 
 
 def repair(exe, environ=None):
-    """At start (background thread): if the shortcut exists but points at another ALMP.exe (the folder
-    was moved), point it at this one. Returns True when it was changed."""
+    """At start (background thread): if the shortcut exists but points at an ALMP.exe that is GONE (the
+    folder was moved), point it at this one. 8.7.0: a shortcut to another ALMP.exe that still exists
+    (a second copy, a USB stick, an older version) is left alone. Returns True when it was changed."""
+    from .platform_win import should_repoint
     path = shortcut_path(environ)
     if sys.platform != "win32" or not exe or not os.path.isfile(path):
         return False
     try:
         with _Shell() as sh:
-            if same_path(sh.target(path), exe):
+            target = sh.target(path)
+            if not should_repoint(target, exe):
+                if not same_path(target, exe):
+                    log.info("Start-menu shortcut left alone: it belongs to %s", target)
                 return False
             sh.create(path, exe)
         log.info("Start-menu shortcut now points at %s", exe)
