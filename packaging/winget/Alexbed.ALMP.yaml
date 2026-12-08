@@ -40,6 +40,6 @@ NestedInstallerFiles:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/download/v8.7.0/ALMP-v8.7.0-Portable.zip
-    InstallerSha256: 0EEE7ECB90DCA19CDC09D0AA59257DCDDBE1E54F296B26C949FF9BF531275B96
+    InstallerSha256: 6E01BBE55A1A259A01A25CB1F69FAA15BB1547A0D69E09DC6F64057FB829C50A
 ManifestType: singleton
 ManifestVersion: 1.6.0
