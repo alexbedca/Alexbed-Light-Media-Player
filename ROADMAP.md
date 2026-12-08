@@ -21,9 +21,12 @@ Plans can change - open an issue or a discussion if something matters to you.
 ## Next: v8.7 (ideas, not started)
 - [ ] Interface size Automatic: ask "Is ALMP on a TV?" once when the screen reports nothing useful (remember
       the answer for that screen, changeable in Settings)
-- [ ] The Windows volume / media pop-up shows "Unknown app" for ALMP (likely since 8.2.8 dropped the own
-      AppUserModelID, which fixed the double taskbar button): find a way to show the name without bringing
-      that back
+- [x] The Windows media pop-up showed "Unknown app" for ALMP: fixed by an optional Start-menu shortcut
+      (Settings > Windows, on by default except on USB sticks; no AppUserModelID, pins untouched). Volume mixer name was "mpv":
+      now mpv's audio-client-name "Alexbed Light Media Player" (Linux PipeWire too)
+- [x] Fullscreen: the playlist drawer or the control bar sometimes did not come back on mouse move (TV PC,
+      2026-12-04). Drawer is never narrower than its own minimum (stuck out past the edge at TV size), every
+      mouse move re-checks and repairs their place, and a log line says when it had to
 - [ ] Windows screen size: also try QueryDisplayConfig when there is no EDID in the registry
 - [ ] A long status message (e.g. "Picture sharpening turned off ... frames dropped. Press E ...") runs into the
       time at large sizes and is cut off: shorten it or wrap it

@@ -263,6 +263,7 @@ def test_no_own_taskbar_id_so_pins_group():
     # 8.2.8: an explicit AppUserModelID split ALMP from its taskbar pin (two buttons while playing).
     # Windows must group the window by ALMP.exe's path, like a pin of ALMP.exe.
     import pathlib
+    # 8.6.3: the media pop-up name comes from a Start-menu shortcut (winidentity.py), still without an ID.
     src = "".join(p.read_text(encoding="utf-8") for p in pathlib.Path(platform_win.__file__).parent.glob("*.py"))
     assert "SetCurrentProcessExplicitAppUserModelID" not in src
     assert not hasattr(platform_win, "APP_USER_MODEL_ID")

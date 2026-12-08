@@ -5,6 +5,7 @@ echo.
 echo  This undoes everything ALMP has set up in Windows for your account:
 echo    - ALMP in the "Open with" and "Default apps" lists
 echo    - "Run at Startup" (if you had turned it on)
+echo    - ALMP in the Start menu (if you had turned it on)
 echo    - "Play with ALMP" / "Add to ALMP playlist" in the right-click menu (if you had turned it on)
 echo.
 echo  Your music and video files are NOT touched.
@@ -39,6 +40,8 @@ for %%E in (%EXTS%) do (
     reg delete "%CLS%\SystemFileAssociations\%%E\shell\ALMP.Add" /f >nul 2>&1
 )
 
+REM ---- "Add ALMP to the Start menu" (8.6.3) ----
+if defined APPDATA if exist "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Alexbed Light Media Player.lnk" del /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Alexbed Light Media Player.lnk" >nul 2>&1
 REM ---- Run at Startup (current shortcut, and the registry entry used by old versions) ----
 if defined APPDATA if exist "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\ALMP.lnk" del /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\ALMP.lnk" >nul 2>&1
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v AlexbedLightMediaPlayer /f >nul 2>&1

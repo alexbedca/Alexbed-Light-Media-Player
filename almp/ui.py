@@ -59,7 +59,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import APP_TITLE, __version__
+from . import APP_TITLE, __version__, winidentity
 from . import platform_linux as pl
 from . import platform_win as pw
 from .dialogs import AboutDialog, HelpDialog, SettingsDialog, describe_engine
@@ -351,10 +351,29 @@ class MediaWindow(QMainWindow):
         self.hide_timer.timeout.connect(self._hide_fullscreen_overlays)
         # Linux: also watch the pointer position in fullscreen, in case a video output still takes the
         # mouse events (see player.mpv_options input_cursor); a move then brings the controls back.
+        # 8.6.3: paused in fullscreen, keep the screen on like a TV player (mpv does it only while playing).
+        self._awake_timer = QTimer(self)
+        self._awake_timer.setInterval(30000)
+        self._awake_timer.timeout.connect(self._keep_screen_on_if_paused)
+        self._awake_timer.start()
         self._fs_cursor_timer = QTimer(self)
         self._fs_cursor_timer.setInterval(200)
         self._fs_cursor_timer.timeout.connect(self._poll_fs_cursor)
         self._fs_cursor_last = None
+        # 8.6.3: the TV or AV receiver going to sleep and waking (screen gone, other size, back again) can
+        # leave the fullscreen controls hidden by Windows while ALMP thinks they are shown. After any
+        # display change ALMP hides them on purpose, so the next mouse move shows them fresh.
+        self._display_timer = QTimer(self)
+        self._display_timer.setSingleShot(True)
+        self._display_timer.setInterval(800)
+        self._display_timer.timeout.connect(self._after_display_change)
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.screenAdded.connect(self._on_screen_added)
+            app.screenRemoved.connect(lambda _s: self._display_timer.start())
+            app.primaryScreenChanged.connect(lambda _s: self._display_timer.start())
+            for scr in app.screens():
+                self._on_screen_added(scr)
 
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
@@ -540,6 +559,10 @@ class MediaWindow(QMainWindow):
         sc(Qt.Key.Key_Period, lambda: self.frame_step(1))       # 8.6.0: frame by frame
         sc(Qt.Key.Key_Comma, lambda: self.frame_step(-1))
         sc(Qt.Key.Key_F1, self.show_help)
+        # 8.6.3: Delete / Shift+Delete from anywhere in the window (also fullscreen over the video).
+        # The Search box keeps the key for editing text (a text box claims Delete before shortcuts).
+        sc(Qt.Key.Key_Delete, lambda: self.delete_key(permanent=False))
+        sc("Shift+Delete", lambda: self.delete_key(permanent=True))
         sc(Qt.Key.Key_Escape, lambda: self._toggle_fullscreen() if self._is_fullscreen else None)
         app_ctx = Qt.ShortcutContext.ApplicationShortcut
         sc(Qt.Key.Key_MediaPlay, lambda: self.media_command("play", "key"), app_ctx)
@@ -556,7 +579,15 @@ class MediaWindow(QMainWindow):
             # A remote's Back button (APPCOMMAND_BROWSER_BACK = Qt Key_Back; many remotes send Backspace).
             # Only reached when no text box used the key, so Backspace still deletes in Search.
             action = back_action(self._is_fullscreen, self._fs_drawer_wanted)
+            fw = QApplication.focusWidget()
+            if (action == "close_drawer" and key == Qt.Key.Key_Backspace and fw is not None
+                    and self.right_panel.isAncestorOf(fw)):
+                # 8.6.3: Backspace while working in the playlist (e.g. removing songs) keeps it open;
+                # a remote's Back button still closes it.
+                log.info("Backspace in the playlist ignored (playlist stays open)")
+                return
             if action == "close_drawer":
+                log.info("Playlist closed by %s", "Back button" if key == Qt.Key.Key_Back else "Backspace")
                 self._toggle_fs_playlist()
             elif action == "leave_fullscreen":
                 self._toggle_fullscreen()
@@ -894,6 +925,21 @@ class MediaWindow(QMainWindow):
     def remove_default_player(self):
         ok, details = pw.unregister_default_player()
         self._status("ALMP was removed from Windows' Default apps." if ok else "Could not remove: " + details)
+
+    def start_menu_entry_installed(self):
+        return winidentity.installed()
+
+    def set_start_menu_entry(self, on):
+        """8.6.3: the Start-menu shortcut that makes Windows show ALMP's name in its media pop-up."""
+        ok, details = winidentity.set_shortcut(APP_EXE_PATH, on)
+        if ok:
+            self.settings["start_menu_entry"] = bool(on)      # off stays off: never added again at start
+            update_settings(start_menu_entry=bool(on))
+            self._status("ALMP is now in the Start menu; Windows shows its name in the media pop-up."
+                         if on else "ALMP was removed from the Start menu.")
+        else:
+            self._status("Could not change the Start-menu entry: " + details)
+        return ok
 
     def set_folder_verb(self, on):
         ok, details = pw.set_folder_verb(APP_EXE_PATH, on)
@@ -1405,7 +1451,10 @@ class MediaWindow(QMainWindow):
 
     def _drawer_width(self):
         if self.right_panel.parent() is self and self.right_panel.isVisible():
-            return int(min(560, max(300, self.width() * 0.28)))
+            # 8.6.3: never narrower than the drawer's own minimum (its button row at TV size): before, the
+            # drawer stuck out past the right edge and the control bar was laid out for the wrong width.
+            w = max(int(min(560, max(300, self.width() * 0.28))), self.right_panel.minimumWidth())
+            return min(w, max(0, self.width() - 300))
         return 0
 
     def _layout_fs_title(self):
@@ -2173,8 +2222,8 @@ class MediaWindow(QMainWindow):
         # on Windows and would start the same track twice).
         self.playlist.doubleClicked.connect(lambda _ix: self.play_selected_item())
         self.playlist.play_requested.connect(self.play_selected_item)
-        self.playlist.remove_requested.connect(self.remove_from_playlist)
-        self.playlist.delete_requested.connect(self.delete_selected_file)
+        self.playlist.remove_requested.connect(lambda: self.delete_key(permanent=False))
+        self.playlist.delete_requested.connect(lambda: self.delete_key(permanent=True))
         self.playlist.customContextMenuRequested.connect(self.show_playlist_menu)
         self.right_layout.addWidget(self.playlist, stretch=1)
 
@@ -2790,6 +2839,10 @@ class MediaWindow(QMainWindow):
                 threading.Thread(target=pw.repair_startup_shortcut, args=(APP_EXE_PATH,), daemon=True).start()
             if is_compiled() and APP_EXE_PATH:
                 threading.Thread(target=pw.refresh_menu_entries, args=(APP_EXE_PATH,), daemon=True).start()
+                # 8.6.3: Start-menu entry, on by default (not on a USB stick); follows a moved ALMP folder
+                threading.Thread(target=winidentity.on_start,
+                                 args=(APP_EXE_PATH, bool(self.settings.get("start_menu_entry", True))),
+                                 daemon=True).start()
             pw.remove_legacy_run_value()
         else:
             on = False
@@ -3049,8 +3102,30 @@ class MediaWindow(QMainWindow):
             self._after_current_removed(next_src)
         return paths
 
-    def remove_from_playlist(self):
-        rows = self._selected_source_rows()
+    def _delete_key_rows(self):
+        """Rows the Delete key acts on: the selected items; if none are selected, the one playing now."""
+        sm = self.playlist.selectionModel()
+        rows = sorted({self.model.source_row(ix.row()) for ix in sm.selectedRows()}) if sm else []
+        rows = [r for r in rows if r >= 0]
+        if not rows and 0 <= self.current_index < len(self.store):
+            rows = [self.current_index]
+        return rows
+
+    def delete_key(self, permanent=False):
+        """Delete (remove from the list) / Shift+Delete (delete the file, asks first), from anywhere."""
+        if self._dialog_active:
+            return
+        rows = self._delete_key_rows()
+        if not rows:
+            self._status("Nothing selected or playing to " + ("delete" if permanent else "remove"))
+            return
+        if permanent:
+            self.delete_selected_file(rows=rows)
+        else:
+            self.remove_from_playlist(rows=rows)
+
+    def remove_from_playlist(self, *, rows=None):
+        rows = self._selected_source_rows() if rows is None else list(rows)
         if not rows:
             with self._modal():
                 QMessageBox.warning(self, "Remove from List", "Please select a file to remove.")
@@ -3111,8 +3186,8 @@ class MediaWindow(QMainWindow):
         loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
         timer.stop()
 
-    def delete_selected_file(self):
-        rows = self._selected_source_rows()
+    def delete_selected_file(self, *, rows=None):
+        rows = self._selected_source_rows() if rows is None else list(rows)
         if not rows:
             with self._modal():
                 QMessageBox.warning(self, "Delete File", "Please select a file in the playlist to delete.")
@@ -3495,8 +3570,99 @@ class MediaWindow(QMainWindow):
             self.right_panel.raise_()
         bar.raise_()
 
+    def _on_screen_added(self, scr):
+        scr.geometryChanged.connect(lambda _g: self._display_timer.start())
+        scr.logicalDotsPerInchChanged.connect(lambda _d: self._display_timer.start())
+        self._display_timer.start()
+
+    def _after_display_change(self):
+        if not self._is_fullscreen or self.control_panel_widget.parent() is not self:
+            return
+        log.info("Display changed while in fullscreen (%dx%d); controls are shown fresh on the next mouse move",
+                 self.width(), self.height())
+        # 8.6.3 (TV PC log, 2026-12-04): after the receiver re-synced the picture (1600x900 -> 853x640 and
+        # back), the drawer's own window stayed off its place while Qt thought all was fine; leaving and
+        # entering fullscreen fixed it. Do that rebuild here.
+        self._rebuild_fs_overlays()
+        self.control_panel_widget.hide()
+        self.right_panel.hide()
+        self.fullscreen_title_label.hide()
+        self._layout_overlay()
+
+    def _rebuild_fs_overlays(self):
+        """Put the control bar and the drawer back as leaving and entering fullscreen does, keeping the drawer
+        open or closed as the user left it. Their geometry is set to a dummy first, so the next layout
+        really moves their own windows (Qt skips a move to the place it thinks they already are)."""
+        if not self._is_fullscreen or self.control_panel_widget.parent() is not self:
+            return
+        wanted = self._fs_drawer_wanted
+        self.setUpdatesEnabled(False)
+        try:
+            self._exit_fullscreen_ui()
+            self._enter_fullscreen_ui()
+            for w in (self.control_panel_widget, self.right_panel):
+                g = w.geometry()
+                w.setGeometry(g.x() - 1, g.y() - 1, g.width() + 1, g.height() + 1)
+        finally:
+            self.setUpdatesEnabled(True)
+        self._fs_drawer_wanted = wanted
+
+    def _native_misplaced(self, w):
+        """Windows: True when the widget's own window is not where Qt has it (seen after a display change)."""
+        if sys.platform != "win32" or not w.isVisible() or not self.isVisible():
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            rc, rp = wintypes.RECT(), wintypes.RECT()
+            if not (u.GetWindowRect(int(w.winId()), ctypes.byref(rc))
+                    and u.GetWindowRect(int(self.winId()), ctypes.byref(rp))):
+                return False
+            dpr = self.devicePixelRatioF()
+            g = w.geometry()
+            want = (g.x() * dpr, g.y() * dpr, g.width() * dpr, g.height() * dpr)
+            got = (rc.left - rp.left, rc.top - rp.top, rc.right - rc.left, rc.bottom - rc.top)
+            return any(abs(a - b) > 2 + dpr for a, b in zip(want, got, strict=True))
+        except Exception:          # noqa: BLE001
+            return False
+
+    @staticmethod
+    def _native_hidden(w):
+        """Windows: True when Qt thinks the widget is shown but its own window is hidden by Windows."""
+        if sys.platform != "win32" or not w.isVisible():
+            return False
+        try:
+            import ctypes
+            return not ctypes.windll.user32.IsWindowVisible(int(w.winId()))
+        except Exception:          # noqa: BLE001
+            return False
+
+    def _overlay_geometry_ok(self):
+        """True when the control bar sits on the bottom edge and the drawer (if shown) on the right edge."""
+        bar, W, H = self.control_panel_widget, self.width(), self.height()
+        g = bar.geometry()
+        dw = self._drawer_width()
+        if g.height() <= 0 or g.bottom() + 1 != H or g.width() != max(300, W - dw):
+            return False
+        if dw:
+            d = self.right_panel.geometry()
+            if d.width() != dw or d.right() + 1 != W or d.height() != H:
+                return False
+        return True
+
     def _show_fs_overlays(self):
         bar = self.control_panel_widget
+        if self._is_fullscreen and (bar.parent() is not self or self.right_panel.parent() is not self):
+            # 8.6.3: something put the bar or the drawer back into the window layout while in fullscreen:
+            # they could then never be shown again until fullscreen was left (seen on a TV PC).
+            log.warning("Fullscreen controls were not in place (bar %s, drawer %s); repaired",
+                        bar.parent() is self, self.right_panel.parent() is self)
+            if bar.parent() is not self:
+                self._enter_fullscreen_ui()
+            else:
+                self.right_panel.setParent(self)
+                self.right_panel.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         if bar.parent() is not self:
             return
         wanted = self._fs_drawer_wanted
@@ -3506,9 +3672,52 @@ class MediaWindow(QMainWindow):
         else:
             self.right_panel.hide()
         bar.show()
-        if newly:
-            self._layout_overlay()
+        stale = [w for w in (bar, self.right_panel) if self._native_hidden(w)]
+        if stale:
+            log.warning("Fullscreen controls were hidden by Windows (%s); shown again",
+                        ", ".join("bar" if w is bar else "playlist" for w in stale))
+            for w in stale:
+                w.hide()
+                w.show()
+        if (not newly and not getattr(self, "_fs_rebuilding", False)
+                and time.monotonic() - getattr(self, "_fs_place_checked_at", 0.0) > 0.5):
+            # 8.6.3: rebuild them when their own windows are not where Qt has them (at most twice a second).
+            self._fs_place_checked_at = time.monotonic()
+            off = [w for w in (bar, self.right_panel) if self._native_misplaced(w)]
+            if off:
+                log.warning("Fullscreen controls were off their place on screen (%s); rebuilt",
+                            ", ".join("bar" if w is bar else "playlist" for w in off))
+                self._fs_rebuilding = True
+                try:
+                    self._rebuild_fs_overlays()
+                    self._show_fs_overlays()
+                finally:
+                    self._fs_rebuilding = False
+                return
+        if newly or stale or not self._overlay_geometry_ok():
+            if not newly:
+                log.info("Fullscreen controls were out of place; laid out again")
+            self._layout_overlay()             # also raises both above the video
             QTimer.singleShot(0, self._layout_fs_title)
+            self._fs_raised_at = time.monotonic()
+        elif time.monotonic() - getattr(self, "_fs_raised_at", 0.0) > 0.5:
+            # 8.6.3: keep both on top of the video picture (at most twice a second while the mouse moves).
+            if self.right_panel.isVisible():
+                self.right_panel.raise_()
+            bar.raise_()
+            self._fs_raised_at = time.monotonic()
+        if not bar.isVisible() or (wanted and not self.right_panel.isVisible()):
+            log.warning("Fullscreen controls did not appear (bar %s, drawer %s, drawer wanted %s)",
+                        bar.isVisible(), self.right_panel.isVisible(), wanted)
+
+    def _keep_screen_on_if_paused(self):
+        if not self._is_fullscreen or not self.player:
+            return False
+        try:
+            paused = bool(self.player.pause) and not self.player.idle_active
+        except Exception:          # noqa: BLE001
+            return False
+        return paused and pw.keep_display_on()
 
     def _poll_fs_cursor(self):
         if not self._is_fullscreen:
@@ -3588,6 +3797,9 @@ class MediaWindow(QMainWindow):
             self.set_playlist_panel(not self._panel_wanted)     # P / playlist button in a normal window
             return
         self._fs_drawer_wanted = not self._fs_drawer_wanted
+        log.info("Fullscreen playlist %s", "shown" if self._fs_drawer_wanted else "hidden")
+        self.settings["fs_playlist_open"] = self._fs_drawer_wanted
+        update_settings(fs_playlist_open=self._fs_drawer_wanted)
         self._fs_title_key = None
         self._on_fs_activity()
         QTimer.singleShot(0, self._layout_overlay)
@@ -3673,7 +3885,9 @@ class MediaWindow(QMainWindow):
                 self.showFullScreen()
                 self._is_fullscreen = True
                 self._enter_fullscreen_ui()
-            self._fs_drawer_wanted = False
+            # 8.6.3: open or closed as the user last left it (before, it was always closed again).
+            self._fs_drawer_wanted = bool(getattr(self, "settings", {}).get("fs_playlist_open", False))
+            log.info("Fullscreen on (playlist %s)", "open" if self._fs_drawer_wanted else "closed")
             if self.current_path:
                 self._set_fs_title(Path(self.current_path).name)
             self.fullscreen_title_label.hide()
@@ -3985,6 +4199,8 @@ class MediaWindow(QMainWindow):
             if not self.hide_timer.isActive():
                 self._hide_cursor()
                 self.control_panel_widget.hide()
+                if self.right_panel.parent() is self:
+                    self.right_panel.hide()            # 8.6.3: hide both together, never only the bar
             else:
                 self.hide_timer.start()
 

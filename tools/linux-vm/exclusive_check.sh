@@ -12,7 +12,7 @@ import json, sys
 for o in json.load(sys.stdin):
     p = (o.get('info') or {}).get('props') or {}
     name = str(p.get('application.name', '')) + str(p.get('node.name', ''))
-    if p.get('media.class') == 'Stream/Output/Audio' and ('mpv' in name.lower() or 'almp' in name.lower()):
+    if p.get('media.class') == 'Stream/Output/Audio' and ('mpv' in name.lower() or 'almp' in name.lower() or 'light media' in name.lower()):
         print('exclusive=%s rate=%s' % (p.get('node.exclusive'), p.get('node.rate'))); break
 else:
     print('none')"; }

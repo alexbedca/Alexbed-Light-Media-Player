@@ -96,6 +96,12 @@ def mpv_options(wid, boost=False, subtitle_scale=1.0, platform=None, environ=Non
         volume_max=str(BOOST_MAX_VOLUME if boost else NORMAL_MAX_VOLUME),
         sub_scale=str(float(subtitle_scale)),
         sub_auto="fuzzy",
+        # The name in PipeWire/PulseAudio (mpv's default is "mpv").
+        audio_client_name="Alexbed Light Media Player",
+        # The name in the Windows volume mixer: mpv names its WASAPI session after its window title
+        # ("clip.mp4 - mpv" by default; measured 2026-12-08). mpv draws into ALMP's window, so this
+        # title is shown nowhere else.
+        title="Alexbed Light Media Player",
         # Subtitles are loaded (so they can be switched on at any time) but only shown when wanted.
         sub_visibility="yes" if show_subtitles else "no",
     )
