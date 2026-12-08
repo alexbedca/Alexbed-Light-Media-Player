@@ -229,6 +229,10 @@ def test_real_mpv_accepts_the_exclusive_options():
     from almp import player
     if player.mpv is None or not hasattr(player.mpv, "MPV"):
         pytest.skip("libmpv not available (or replaced by the test stub)")
+    # libmpv needs LC_NUMERIC "C"; an earlier test's QApplication sets the user's locale (segfault on Linux).
+    # app.py does the same after making the QApplication.
+    import locale
+    locale.setlocale(locale.LC_NUMERIC, "C")
     for dev in ("", "alsa/hdmi:CARD=HDMI,DEV=0", "alsa/front:CARD=PCH,DEV=0"):
         opts = player.exclusive_audio_options(True, dev, "linux")
         m = player.mpv.MPV(vo="null", ao="null", config="no", **opts)
