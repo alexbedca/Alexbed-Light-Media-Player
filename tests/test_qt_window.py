@@ -502,7 +502,7 @@ def test_remove_several_selected_items(window, qapp, tmp_path):
 
 def test_delete_several_selected_files(window, qapp, tmp_path, monkeypatch):
     from almp import platform_win as pw
-    from almp import ui
+    from almp import win_delete as ui  # 8.7.0: the delete part of the window
     lib = make_library(tmp_path / "lib", 1, 5)
     window.shuffle_checkbox.setChecked(False)
     window.scan_targets([str(lib)])
@@ -546,7 +546,7 @@ def test_delete_several_selected_files(window, qapp, tmp_path, monkeypatch):
 
 def test_delete_several_warns_when_no_recycle_bin(window, qapp, tmp_path, monkeypatch):
     from almp import platform_win as pw
-    from almp import ui
+    from almp import win_delete as ui  # 8.7.0: the delete part of the window
     lib = make_library(tmp_path / "lib", 1, 4)
     window.scan_targets([str(lib)])
     assert pump(qapp, lambda: not window._scan_active and len(window.store) == 4)
@@ -944,7 +944,7 @@ def test_delete_keys_work_from_anywhere_in_the_window(qapp, window, tmp_path, mo
     from PyQt6.QtTest import QTest
 
     from almp import platform_win as pw
-    from almp import ui
+    from almp import win_delete as ui  # 8.7.0: the delete part of the window
     lib = make_library(tmp_path / "lib", 1, 5)
     window.shuffle_checkbox.setChecked(False)
     window.scan_targets([str(lib)])
