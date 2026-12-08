@@ -3,4 +3,4 @@ PyQt6>=6.5.0
 python-mpv>=1.0.4
 mutagen>=1.46.0
 
-# To build the portable app:  pip install nuitka
+# To build the portable app: pip install -r requirements-build.txt (the exact release versions)
