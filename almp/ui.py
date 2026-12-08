@@ -7,7 +7,6 @@ never saved, Delete never deletes without a clear question, nothing connects to 
 import bisect
 import os
 import sys
-import tempfile
 import threading
 import time
 from collections import deque
@@ -32,7 +31,6 @@ from PyQt6.QtGui import (
     QFontMetrics,
     QGuiApplication,
     QIcon,
-    QImage,
     QKeySequence,
     QPixmap,
     QShortcut,
@@ -119,7 +117,6 @@ from .media import (
     PLAYLIST_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
     VIDEO_EXTENSIONS,
-    audio_tags,
     display_title,
     file_ext,
     is_audio_path,
@@ -186,6 +183,7 @@ from .settings import (
 from .smtc import WindowsMediaControls, previous_start_crashed
 from .store import PlaylistStore
 from .theme import ICON_ON_ACCENT, accent, icon_color, make_icon, stylesheet, tv_bar_stylesheet
+from .trackinfo import TrackInfoReader
 from .widgets import ClickSeekSlider, CustomConfirmDialog, FullscreenTitlePill, PlaylistView, WelcomeScreen, logo_pixmap
 
 APP_EXE_PATH = pw.resolve_app_exe_path()
@@ -319,6 +317,9 @@ class MediaWindow(QMainWindow):
         self._scaler_defaults = {}         # mpv's own scale/cscale/dscale at start ("Standard")
         self._format_path = None           # track whose format text is shown
         self._tag_format = None            # (bits, sample rate) read from the playing track's header
+        # 8.7.0: cover, format and tags of the playing track are read on a worker thread, once per track
+        self.track_info = TrackInfoReader(self)
+        self.track_info.ready.connect(self._on_track_info)
         self.ipc_server = None
         self._media_filter = MediaCommandFilter()
         self.media_controls = None
@@ -777,35 +778,19 @@ class MediaWindow(QMainWindow):
         if isinstance(mc, LinuxMediaControls):
             # Linux desktops also show artist and a picture (Cinnamon's sound applet, GNOME's panel).
             # The song's own title/artist/album tags when it has them (the file name otherwise).
-            if getattr(self, "_mpris_info_path", None) != path:
-                self._mpris_info_path = path
-                self._mpris_info = (audio_tags(source_file(path)) if audio else {}, self._mpris_art_url(path, audio))
-            tags, art_url = self._mpris_info
+            # 8.7.0: read on the worker thread; until it is there the file name and ALMP's icon are
+            # shown, and _on_track_info sends the details again once they arrive.
+            info = self.track_info.request(source_file(path), want_tags=True, want_cover_file=True) if audio else None
+            tags = info.tags if info is not None else {}
+            if info is not None and info.cover_file:
+                art_url = QUrl.fromLocalFile(info.cover_file).toString()
+            else:
+                icon = get_app_icon_path()
+                art_url = QUrl.fromLocalFile(icon).toString() if icon else None
             mc.set_track(tags.get("title") or display_title(path), video=not audio, artist=tags.get("artist"),
                          art_url=art_url, album=tags.get("album"))
         else:
             mc.set_track(display_title(path), video=not audio)
-
-    def _mpris_art_url(self, path, audio):
-        """file:// URL of the playing track's album art (saved as a PNG in the user's runtime folder,
-        which lives in memory and is emptied at log-out), else of ALMP's icon."""
-        old = getattr(self, "_mpris_art_file", None)
-        if old:
-            try:
-                os.remove(old)
-            except OSError:
-                pass
-            self._mpris_art_file = None
-        pixmap = self._load_album_art(path) if audio else None
-        if pixmap is not None and not pixmap.isNull():
-            folder = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-            target = os.path.join(folder, f"almp-cover-{os.getpid()}-{abs(hash(path)) % 10**8}.png")
-            if pixmap.scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio,
-                             Qt.TransformationMode.SmoothTransformation).save(target, "PNG"):
-                self._mpris_art_file = target
-                return QUrl.fromLocalFile(target).toString()
-        icon = get_app_icon_path()
-        return QUrl.fromLocalFile(icon).toString() if icon else None
 
     # ------------------------------------------------------------------ help / about / settings
     def show_help(self):
@@ -2937,50 +2922,27 @@ class MediaWindow(QMainWindow):
                     "Details were saved in almp.log.")
 
     # ------------------------------------------------------------------ album art
-    @staticmethod
-    def _load_album_art(file_path):
-        return MediaWindow._read_audio_file(file_path)[0]
+    def _show_track_art(self, info):
+        """Cover (or ALMP's logo) and the header's sound format of the playing music track."""
+        self._tag_format = info.fmt if info is not None else None
+        self._format_path = None                  # the format text is worked out again with it
+        image = info.image if info is not None else None
+        if image is not None and not image.isNull():
+            self.audio_art_label.setPixmap(QPixmap.fromImage(image).scaled(
+                self.video.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+        else:
+            side = max(160, min(self.video.width(), self.video.height()) // 3)
+            self.audio_art_label.setPixmap(logo_pixmap(side))
 
-    @staticmethod
-    def _read_audio_file(file_path):
-        """(album art pixmap or None, (bits, sample rate) or None) from the playing track's own tags.
-        One read of one file; never used for the playlist."""
-        info = None
-        try:
-            from mutagen import File as MutagenFile
-            audio = MutagenFile(file_path)
-            if audio is None:
-                return None, None
-            ai = getattr(audio, "info", None)
-            bits = getattr(ai, "bits_per_sample", None)
-            rate = getattr(ai, "sample_rate", None)
-            info = (bits if isinstance(bits, int) and bits > 0 else None,
-                    rate if isinstance(rate, int) and rate > 0 else None)
-            art_data = None
-            tags = getattr(audio, "tags", None)
-            pics = []
-            try:
-                from mutagen.id3 import ID3
-                if isinstance(tags, ID3):
-                    pics = tags.getall("APIC")     # covers saved as "APIC:Cover", "APIC:Front" and so on
-            except Exception:          # noqa: BLE001
-                pics = []
-            if pics:
-                front = [p for p in pics if getattr(p, "type", None) == 3]
-                art_data = (front or pics)[0].data
-            elif tags is not None and 'APIC:' in tags:
-                art_data = tags['APIC:'].data
-            elif hasattr(audio, 'pictures') and len(audio.pictures) > 0:
-                art_data = audio.pictures[0].data
-            elif tags is not None and 'covr' in tags:
-                art_data = bytes(tags['covr'][0])
-            if art_data:
-                image = QImage.fromData(art_data)
-                if not image.isNull():
-                    return QPixmap.fromImage(image), info
-        except Exception:          # noqa: BLE001 - a broken tag only means "no picture"
-            log.debug("No album art for %s", file_path, exc_info=True)
-        return None, info
+    def _on_track_info(self, info):
+        """The worker read a track: show it if that track is still the one playing."""
+        path = self.current_path
+        if not path or not is_audio_path(path) or source_file(path) != info.path:
+            return                                # the user went on meanwhile: keep it cached only
+        self._show_track_art(info)
+        if isinstance(self.media_controls, LinuxMediaControls):
+            self._update_media_controls()
 
     # ------------------------------------------------------------------ volume / speed
     def change_volume(self, *_args):
@@ -4208,15 +4170,12 @@ class MediaWindow(QMainWindow):
         self._tag_format = None
         self.format_label.hide()
         if is_audio_path(path):
-            pixmap, self._tag_format = self._read_audio_file(source_file(path))   # .cue: its album file
+            # 8.7.0: read on the worker thread (a sleeping HDD or a network share no longer freezes the
+            # window); the logo shows until the cover is there. .cue tracks: their album file is read.
             self._sync_video_overlays()
-            if pixmap:
-                self.audio_art_label.setPixmap(pixmap.scaled(
-                    self.video.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation))
-            else:
-                side = max(160, min(self.video.width(), self.video.height()) // 3)
-                self.audio_art_label.setPixmap(logo_pixmap(side))
+            linux_panel = isinstance(self.media_controls, LinuxMediaControls)
+            info = self.track_info.request(source_file(path), want_tags=linux_panel, want_cover_file=linux_panel)
+            self._show_track_art(info)
             self.audio_art_label.show()
         else:
             self.audio_art_label.hide()
@@ -4595,11 +4554,7 @@ class MediaWindow(QMainWindow):
         self.stop_background_work()
         if self.media_controls is not None:
             self.media_controls.stop()
-        if getattr(self, "_mpris_art_file", None):
-            try:
-                os.remove(self._mpris_art_file)          # the cover picture shown by the desktop's panel
-            except OSError:
-                pass
+        self.track_info.close()          # also deletes the cover pictures made for the desktop's panel
         if self.player:
             try:
                 self.player.terminate()

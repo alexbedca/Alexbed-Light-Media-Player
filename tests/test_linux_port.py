@@ -697,20 +697,35 @@ def test_window_sends_artist_and_picture_on_linux(win, monkeypatch, tmp_path):  
     mc = FakeMPRIS()
     win.media_controls = mc
     tags = {"artist": "Pink Martini", "album": "Sympathique"}
-    monkeypatch.setattr(ui, "audio_tags", lambda p: dict(tags))
+    from almp import trackinfo
+    monkeypatch.setattr(trackinfo, "audio_tags", lambda p: dict(tags))
     playing = [str(tmp_path / "Film.2010..mp4")]
     monkeypatch.setattr(type(win), "current_path", property(lambda self: playing[0]))
     assert win.player
+
+    def settle(until):
+        # 8.7.0: tags are read on a worker thread; the panel first gets the file name, then the tags
+        import time
+
+        from PyQt6.QtWidgets import QApplication
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not until():
+            QApplication.processEvents()
+            time.sleep(0.01)
+        return until()
+
     win._update_media_controls()
     assert got[-1][0] == "Film.2010" and got[-1][1] is True and got[-1][2] is None
     assert got[-1][3] is None or got[-1][3].startswith("file://")              # ALMP's icon
     playing[0] = str(tmp_path / "01 - Sympathique.mp3")
     win._update_media_controls()
-    assert got[-1][:3] == ("01 - Sympathique", False, "Pink Martini") and got[-1][4] == "Sympathique"
+    assert got[-1][:3] == ("01 - Sympathique", False, None)                  # at once: no waiting on the drive
+    assert settle(lambda: got[-1][:3] == ("01 - Sympathique", False, "Pink Martini"))
+    assert got[-1][4] == "Sympathique"
     tags["title"] = "Hang on Little Tomato"           # the song's own title tag wins over the file name
     playing[0] = str(tmp_path / "03 - Hang on Little Tomato.mp3")
     win._update_media_controls()
-    assert got[-1][0] == "Hang on Little Tomato"
+    assert settle(lambda: got[-1][0] == "Hang on Little Tomato")
     win.media_controls = None
 
 
