@@ -108,6 +108,7 @@ class AudioOutputMixin:
             ok = set_prop(self.player, key.replace("_", "-"), value) and ok
         return ok
 
+    # Linux: which device "Exclusive audio" uses ("" = through PipeWire, exclusive)
     def exclusive_device_choices(self):
         """[(name, description)] of the direct devices mpv sees now (Settings > Exclusive audio > Output)."""
         try:
@@ -142,7 +143,7 @@ class AudioOutputMixin:
         if (not sys.platform.startswith("linux") or not self.settings["audio_exclusive"]
                 or self.player is None):
             return
-        stage = getattr(self, "_audio_fallback_stage", 0)
+        stage = self._audio_fallback_stage
         if never_started and stage < 1:
             stage = 1              # a file stuck before its first picture: straight to normal shared sound
         step = audio_fallback_step(stage, self.settings.get("audio_exclusive_device", ""))
@@ -176,7 +177,7 @@ class AudioOutputMixin:
 
     def _confirm_audio_fallback(self, current_time):
         """Called from the position timer: say the fallback works only once the clock really moves."""
-        if getattr(self, "_audio_fallback_confirm", False) and current_time > 0.5:
+        if self._audio_fallback_confirm and current_time > 0.5:
             self._audio_fallback_confirm = False
             self._status(f"Sound now plays through {self._audio_fallback_label} (for this session). "
                          "Settings > Music > Exclusive audio sets it back.", announce=True)

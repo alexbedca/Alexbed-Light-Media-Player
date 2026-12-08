@@ -5,6 +5,14 @@ import os
 import types
 
 import pytest
+from test_qt_window import (  # noqa: F401 - 8.7.0: the window fixtures, for the window's delete tests below
+    FakeMPV,
+    _select_rows,
+    make_library,
+    pump,
+    qapp,
+    window,
+)
 
 import main
 from almp import platform_win
@@ -150,3 +158,186 @@ def test_non_windows_never_deletes_without_permanent_consent(monkeypatch, tmp_pa
     assert f.exists()
     assert main.send_to_recycle_bin(str(f), permanent=True) == main.DELETE_OK
     assert not f.exists()
+
+
+# ------------------------------------------------------------------ the window: remove and delete (almp/win_delete.py)
+# 8.7.0: moved here from test_qt_window.py
+def test_remove_move_and_delete_key_paths(window, qapp, tmp_path):  # noqa: F811
+    lib = make_library(tmp_path / "lib", 1, 5)
+    window.shuffle_checkbox.setChecked(False)
+    window.scan_targets([str(lib)])
+    assert pump(qapp, lambda: not window._scan_active and len(window.store) == 5)
+    playing = window.current_path
+    window.playlist.setCurrentIndex(window.model.index(3))
+    window._move_selected(-1)
+    assert window.playlist.currentIndex().row() == 2
+    assert window.current_path == playing                  # moving does not change what plays
+    window.playlist.setCurrentIndex(window.model.index(0))
+    window.remove_from_playlist()                           # removes the playing track
+    assert len(window.store) == 4
+    assert window.current_path is not None and window.current_path != playing
+
+
+def test_remove_several_selected_items(window, qapp, tmp_path):  # noqa: F811
+    lib = make_library(tmp_path / "lib", 1, 6)
+    window.shuffle_checkbox.setChecked(False)
+    window.scan_targets([str(lib)])
+    assert pump(qapp, lambda: not window._scan_active and len(window.store) == 6)
+    playing = window.current_path
+    names = list(window.store.paths)
+    _select_rows(window, [1, 3, 4])
+    assert window._selected_source_rows() == [1, 3, 4]
+    window.remove_from_playlist()
+    assert window.store.paths == [names[0], names[2], names[5]]
+    assert window.current_path == playing                        # untouched: it was not selected
+    assert window._selected_source_rows() == [1]                 # selection moves to the next item
+    # the playing track among the selected: the next remaining track plays
+    window.queue[:] = [names[5]]
+    _select_rows(window, [0, 2])
+    window.remove_from_playlist()
+    assert window.store.paths == [names[2]]
+    assert window.queue == []
+    assert window.current_path == names[2]
+
+
+def test_delete_several_selected_files(window, qapp, tmp_path, monkeypatch):  # noqa: F811
+    from almp import platform_win as pw
+    from almp import win_delete as ui  # 8.7.0: the delete part of the window
+    lib = make_library(tmp_path / "lib", 1, 5)
+    window.shuffle_checkbox.setChecked(False)
+    window.scan_targets([str(lib)])
+    assert pump(qapp, lambda: not window._scan_active and len(window.store) == 5)
+    names = list(window.store.paths)
+    asked = []
+
+    class Yes:
+        def __init__(self, parent, title, message, yes_text=""):
+            asked.append((title, message, yes_text))
+
+        def setModal(self, _):
+            pass
+
+        def exec(self):
+            return ui.QDialog.DialogCode.Accepted
+
+        def deleteLater(self):
+            pass
+
+    sent = []
+
+    def fake_bin(path, permanent=False, hwnd=0):
+        sent.append((path, permanent))
+        return pw.DELETE_FAILED if path == names[3] else pw.DELETE_OK
+
+    monkeypatch.setattr(ui, "CustomConfirmDialog", Yes)
+    monkeypatch.setattr(pw, "recycle_bin_available", lambda p: True)
+    monkeypatch.setattr(pw, "send_to_recycle_bin", fake_bin)
+    errors = []
+    monkeypatch.setattr(ui.QMessageBox, "critical", lambda *a, **k: errors.append(a))
+    _select_rows(window, [0, 2, 3])                              # 0 is playing; 3 will fail
+    window.delete_selected_file()
+    assert len(asked) == 1 and asked[0][0] == "Delete 3 Files" and ui.BIN in asked[0][1]
+    assert [p for p, _ in sent] == [names[0], names[2], names[3]]
+    assert not any(perm for _, perm in sent)                     # all to the Recycle Bin
+    assert window.store.paths == [names[1], names[3], names[4]]  # the failed one stays
+    assert len(errors) == 1
+    assert window.current_path == names[1]                       # playback went on with the next
+
+
+def test_delete_several_warns_when_no_recycle_bin(window, qapp, tmp_path, monkeypatch):  # noqa: F811
+    from almp import platform_win as pw
+    from almp import win_delete as ui  # 8.7.0: the delete part of the window
+    lib = make_library(tmp_path / "lib", 1, 4)
+    window.scan_targets([str(lib)])
+    assert pump(qapp, lambda: not window._scan_active and len(window.store) == 4)
+    asked = []
+
+    class No:
+        def __init__(self, parent, title, message, yes_text=""):
+            asked.append((title, message, yes_text))
+
+        def setModal(self, _):
+            pass
+
+        def exec(self):
+            return ui.QDialog.DialogCode.Rejected
+
+        def deleteLater(self):
+            pass
+
+    sent = []
+    monkeypatch.setattr(ui, "CustomConfirmDialog", No)
+    monkeypatch.setattr(pw, "recycle_bin_available", lambda p: False)
+    monkeypatch.setattr(pw, "send_to_recycle_bin", lambda *a, **k: sent.append(a))
+    _select_rows(window, [1, 2])
+    window.delete_selected_file()
+    assert asked[0][0] == "Delete 2 Files Permanently?" and "PERMANENTLY" in asked[0][1]
+    assert sent == [] and len(window.store) == 4                 # "No" deletes nothing
+
+
+def test_delete_keys_work_from_anywhere_in_the_window(qapp, window, tmp_path, monkeypatch):  # noqa: F811
+    # 8.6.3: Delete / Shift+Delete also work when the playlist has no focus (fullscreen over the video):
+    # the selected items first, else the one playing now. The Search box keeps Delete for its text.
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    from almp import platform_win as pw
+    from almp import win_delete as ui  # 8.7.0: the delete part of the window
+    lib = make_library(tmp_path / "lib", 1, 5)
+    window.shuffle_checkbox.setChecked(False)
+    window.scan_targets([str(lib)])
+    assert pump(qapp, lambda: not window._scan_active and len(window.store) == 5)
+    names = list(window.store.paths)
+    w = window
+    w.show()
+    w.activateWindow()
+    qapp.processEvents()
+    # Search box: Delete edits the text, nothing leaves the list.
+    w.search_edit.setFocus()
+    w.search_edit.setText("ab")
+    w.search_edit.setCursorPosition(0)
+    QTest.keyClick(w.search_edit, Qt.Key.Key_Delete)
+    assert w.search_edit.text() == "b" and len(w.store) == 5
+    w.search_edit.clear()
+    qapp.processEvents()
+    # Over the video: selected items are removed (the files are kept).
+    w.video.setFocus()
+    _select_rows(w, [1, 2])
+    QTest.keyClick(w.video, Qt.Key.Key_Delete)
+    assert w.store.paths == [names[0], names[3], names[4]]
+    # Nothing selected: the song playing now leaves the list.
+    w.play_index(1)
+    playing = w.current_path
+    assert playing == names[3]
+    w.playlist.selectionModel().clearSelection()
+    QTest.keyClick(w.video, Qt.Key.Key_Delete)
+    assert playing not in w.store.paths and len(w.store) == 2
+    # Shift+Delete in fullscreen: asks first; "No" keeps the file.
+    asked = []
+
+    class No:
+        def __init__(self, parent, title, message, yes_text=""):
+            asked.append(title)
+
+        def setModal(self, _):
+            pass
+
+        def exec(self):
+            return ui.QDialog.DialogCode.Rejected
+
+        def deleteLater(self):
+            pass
+
+    sent = []
+    monkeypatch.setattr(ui, "CustomConfirmDialog", No)
+    monkeypatch.setattr(pw, "recycle_bin_available", lambda p: True)
+    monkeypatch.setattr(pw, "send_to_recycle_bin", lambda *a, **k: sent.append(a))
+    w._toggle_fullscreen()
+    try:
+        qapp.processEvents()
+        w.video.setFocus()
+        w.playlist.selectionModel().clearSelection()
+        QTest.keyClick(w.video, Qt.Key.Key_Delete, Qt.KeyboardModifier.ShiftModifier)
+        assert asked == ["Delete File"] and sent == [] and len(w.store) == 2
+    finally:
+        w._toggle_fullscreen()
