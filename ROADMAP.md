@@ -18,7 +18,20 @@ Plans can change - open an issue or a discussion if something matters to you.
 - [ ] Narrator check of the main buttons in the release checklist
 - [ ] README.txt (the guide inside the zip) checked against README.md for every release
 
-## Next: v8.7 (ideas, not started)
+## v8.7.0 (built and tested 2026-12-08, release pending) - a sturdier inside
+- [x] Cover, sound format and tags read in the background, once per song (almp/trackinfo.py): no freeze at a
+      track change on a sleeping disk, USB stick or network share
+- [x] A second ALMP copy no longer takes over the right-click entries, startup and Start-menu shortcuts
+- [x] Pillow and Python's TLS modules left out of the download; pinned build that writes BUILD-INFO.txt
+- [x] Fullscreen bar and drawer in one place with one state and a repair counter (almp/fullscreen.py)
+- [x] Main window code split by area into almp/win_*.py (mixins of the same window class)
+
+## Next: v8.8 (ideas, not started)
+- [ ] Linux: the close-time log line `Fullscreen overlay repairs this run` says "hidden by Windows" there too;
+      reword it to "hidden by the system" (wording only; left out of 8.7.0 so the tested build is the one published)
+- [ ] Test the 8.7.0 right-click entry rule with a real second copy (USB stick), and covers on a really slow drive
+- [ ] Qt's `tls` plugin (Windows) and `libssl.so.3` / `libcrypto.so.3` (Linux) are still bundled though unused:
+      leave them out if the build allows it
 - [ ] Interface size Automatic: ask "Is ALMP on a TV?" once when the screen reports nothing useful (remember
       the answer for that screen, changeable in Settings)
 - [x] The Windows media pop-up showed "Unknown app" for ALMP: fixed by an optional Start-menu shortcut

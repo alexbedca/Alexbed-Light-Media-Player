@@ -5,12 +5,12 @@ A simple, free, offline media player for Windows built on mpv (libmpv): big clea
 high-contrast theme, huge playlists (100,000+ files with a streaming scan and virtual list), search, sleep timer,
 media keys, accessibility, TV-size start screen in fullscreen. Portable zip, no installer, no telemetry.
 
-- **Status:** v8.7.0 in preparation (Windows + Linux, branch `almp-8.7-work`, local only, not pushed): the
-  held 8.6.3 work (Start-menu entry for the media pop-up name, mixer name via mpv `title`, fullscreen panel
-  repairs, remembered fullscreen playlist, screen on while paused, Delete/Shift+Delete from anywhere) plus the 5
-  internal upgrades from the 2026-12 architecture review (see "8.7.0 structure" below). Alexander decided
-  2026-12-08: fix all internals first, one release instead of small ones. Latest public release: 8.6.2
-  (2026-12-02, Windows + Linux, winget merged). Public repo https://github.com/alexbedca/Alexbed-Light-Media-Player
+- **Status:** v8.7.0 built and tested, release pending (Windows + Linux, branch `almp-8.7-work`, local only,
+  not pushed): the 5 internal upgrades from the 2026-12 architecture review (background cover/tags, right-click
+  entries left alone, smaller pinned build, fullscreen.py, win_*.py mixins). Both downloads are built from
+  200a3cd; checked on Windows (installed copy), Debian/Ubuntu VMs and the real Linux Media PC (2026-12-08).
+  Alexander is testing the Windows zip on an offline PC; publish only after his go. Latest public release:
+  8.6.3 (2026-12-08, Windows + Linux, winget PR #500247 open). Public repo https://github.com/alexbedca/Alexbed-Light-Media-Player
   (GPL-3.0-or-later). Release assets: `ALMP-vX.Y.Z-Portable.zip` + Linux tar.gz + SHA-256. Not code-signed.
 - **Next:** see `ROADMAP.md` (open items: bigger fullscreen drawer/text for TVs, Scoop submission, follow the
   winget PR; for every release also update the winget manifest: version, URL, SHA-256).
