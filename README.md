@@ -19,9 +19,11 @@ and no accounts, ads or tracking.
 
 **Version:** 8.7.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
 
-**New in 8.7.0:** Windows' media pop-up and volume mixer show "Alexbed Light Media Player" instead of "Unknown app" / "mpv", fullscreen controls and the playlist always come back after a TV or receiver re-syncs, the fullscreen playlist is remembered, the screen stays on while paused in fullscreen, Delete / Shift+Delete work from anywhere, covers load without freezing the window on slow drives, and a second ALMP copy no longer takes over your right-click entries. See the [release notes](docs/release-notes/v8.7.0.md).
+**New in 8.7.0:** covers and tags load in the background, so a sleeping hard disk, USB stick or network share no longer freezes the window at a track change; a second ALMP copy (for example on a USB stick) no longer takes over your right-click entries; a smaller Windows download (Pillow and Python's TLS modules left out) and a recorded build (`BUILD-INFO.txt`). See the [release notes](docs/release-notes/v8.7.0.md).
 
-![ALMP 8.6.2 playing a video, with the playlist](images/screenshot-v8.6.2-window.png)
+**New in 8.6.3:** the Windows media pop-up and the volume mixer (Windows and Linux) now show "Alexbed Light Media Player" instead of "Unknown app" / "mpv" (through a Start-menu entry you can turn off in Settings), fullscreen controls and the playlist always come back after a TV or receiver re-syncs, the fullscreen playlist is remembered, the screen stays on while paused in fullscreen, and Delete / Shift+Delete work from anywhere, also over the video. See the [release notes](docs/release-notes/v8.6.3.md).
+
+![ALMP 8.6.3 playing a video, with the playlist](images/screenshot-v8.6.3-window.png)
 
 **New in 8.6.1:** leaving fullscreen no longer jumps (the TV-size bar and a long playlist showed in the wrong place for a moment). See the [release notes](docs/release-notes/v8.6.1.md).
 

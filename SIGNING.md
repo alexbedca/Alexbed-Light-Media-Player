@@ -2,7 +2,7 @@
 
 ## Status (November 2026)
 
-**ALMP releases are not code-signed.** This includes v8.0.0, v8.2.0, v8.2.1, v8.2.2, v8.2.3, v8.2.4, v8.2.5, v8.2.6, v8.2.7, v8.2.8, v8.2.9, v8.2.10, v8.3.0, v8.5.0, v8.6.0, v8.6.1, v8.6.2 and v8.7.0 (Windows zip and Linux tar.gz).
+**ALMP releases are not code-signed.** This includes v8.0.0, v8.2.0, v8.2.1, v8.2.2, v8.2.3, v8.2.4, v8.2.5, v8.2.6, v8.2.7, v8.2.8, v8.2.9, v8.2.10, v8.3.0, v8.5.0, v8.6.0, v8.6.1, v8.6.2, v8.6.3 and v8.7.0 (Windows zip and Linux tar.gz).
 
 ALMP applied to the [SignPath Foundation](https://signpath.org) free code-signing programme for
 open-source projects. The application was **declined for now**, because the project does not yet
