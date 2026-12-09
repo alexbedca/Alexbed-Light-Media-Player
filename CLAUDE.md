@@ -5,12 +5,11 @@ A simple, free, offline media player for Windows built on mpv (libmpv): big clea
 high-contrast theme, huge playlists (100,000+ files with a streaming scan and virtual list), search, sleep timer,
 media keys, accessibility, TV-size start screen in fullscreen. Portable zip, no installer, no telemetry.
 
-- **Status:** v8.7.0 built and tested, release pending (Windows + Linux, branch `almp-8.7-work`, local only,
-  not pushed): the 5 internal upgrades from the 2026-12 architecture review (background cover/tags, right-click
-  entries left alone, smaller pinned build, fullscreen.py, win_*.py mixins). Both downloads are built from
-  200a3cd; checked on Windows (installed copy), Debian/Ubuntu VMs and the real Linux Media PC (2026-12-08).
-  Alexander is testing the Windows zip on an offline PC; publish only after his go. Latest public release:
-  8.6.3 (2026-12-08, Windows + Linux, winget PR #500247 open). Public repo https://github.com/alexbedca/Alexbed-Light-Media-Player
+- **Status:** v8.7.1 released 2026-12-09 (Windows + Linux): the fullscreen window is fitted to its screen again
+  after an HDMI re-sync changes the TV's scale (`FullscreenOverlay.fit_to_screen`, Windows only; TV-tested by
+  Alexander). 8.7.0 (2026-12-08) brought the 5 internal upgrades (background cover/tags, right-click entries left
+  alone, smaller pinned build, fullscreen.py, win_*.py mixins). winget: 8.7.0 merged, 8.7.1 PR #501984 and 8.6.3
+  PR #500247 open. Public repo https://github.com/alexbedca/Alexbed-Light-Media-Player
   (GPL-3.0-or-later). Release assets: `ALMP-vX.Y.Z-Portable.zip` + Linux tar.gz + SHA-256. Not code-signed.
 - **Next:** see `ROADMAP.md` (open items: bigger fullscreen drawer/text for TVs, Scoop submission, follow the
   winget PR; for every release also update the winget manifest: version, URL, SHA-256).
@@ -80,6 +79,8 @@ One repo, one version: every release carries `ALMP-vX.Y.Z-Portable.zip` (Windows
   THERE, before publishing. Never start ALMP.exe from another folder (it re-points the right-click entries).
 
 ## Decisions and gotchas
+- **8.7.1:** on the TV PC Windows flips the TV between 1.20 (1600x900) and 1.50 (1280x720) across receiver
+  re-syncs; ALMP's own 120% is fixed at start, so only the window is re-fitted (no live re-apply of Automatic).
 - **8.7.0:** entries (right-click, startup shortcut, Start-menu shortcut) are only re-pointed when the exe they point
   at no longer exists, so a copy elsewhere no longer takes them over. The rule below stays until 8.7.0 is
   installed everywhere (older builds still re-point).
