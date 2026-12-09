@@ -1,14 +1,14 @@
 {
     "##": "DRAFT Scoop manifest for ALMP - NOT submitted. Replace the hash with the real zip's SHA-256 before use. See packaging/README.md.",
-    "version": "8.7.0",
+    "version": "8.7.1",
     "description": "A simple, free, offline media player for Windows with big clear buttons, built on mpv.",
     "homepage": "https://github.com/alexbedca/Alexbed-Light-Media-Player",
     "license": "GPL-3.0-or-later",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/download/v8.7.0/ALMP-v8.7.0-Portable.zip",
-            "hash": "6E01BBE55A1A259A01A25CB1F69FAA15BB1547A0D69E09DC6F64057FB829C50A",
-            "extract_dir": "ALMP-v8.7.0-Portable"
+            "url": "https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/download/v8.7.1/ALMP-v8.7.1-Portable.zip",
+            "hash": "A3BEA221FA5CAAB6A06D977B353EDBE3F3204DAC78B6EDC54F925FADF2BB7D0E",
+            "extract_dir": "ALMP-v8.7.1-Portable"
         }
     },
     "bin": "ALMP.exe",
