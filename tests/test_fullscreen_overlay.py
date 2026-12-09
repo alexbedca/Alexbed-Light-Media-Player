@@ -208,9 +208,15 @@ def test_fullscreen_window_fits_screen_after_scale_change(qapp, window, monkeypa
                     and bar.width() + dr.width() == r.width())
 
         before = w.fs_overlay.repairs["refit"]
-        for size in ((683, 512), (1600, 900), (853, 640), (1600, 900)):
+        # His steps (8-9 Dec): paused in fullscreen, TV and receiver switched off -> the small mode overnight
+        # (a mouse move there too), then switched on: six quick re-syncs ending at full size (log 16:51).
+        sizes = ((683, 512), (1600, 900), (683, 512), (1600, 900), (683, 512), (1600, 900), (853, 640), (1600, 900))
+        for n, size in enumerate(sizes):
             tv.rect = QRect(0, 0, *size)   # the window still has the size of the previous screen
             w._after_display_change()
+            if n == 0:                     # overnight in the small mode: the mouse moved once
+                w._fs_key_time = 0
+                w._on_fs_activity()
             for _ in range(3):
                 qapp.processEvents()
             w._fs_key_time = 0
@@ -220,18 +226,18 @@ def test_fullscreen_window_fits_screen_after_scale_change(qapp, window, monkeypa
             # At 683 px the TV-size drawer (its button row) needs more room than there is, so it is only
             # checked at full size; the receiver shows the small picture for a second or two.
             assert size[0] < 1280 or (_overlays_in_place(w) and inside_screen()), size
-        assert w.fs_overlay.repairs["refit"] == before + 4
+        assert w.fs_overlay.repairs["refit"] == before + len(sizes)
         # Windows changed the scale after the display check ran: the next mouse move fits it too.
         tv.rect = QRect(0, 0, 1280, 720)
         w._fs_key_time = 0
         w._on_fs_activity()
         qapp.processEvents()
         assert _overlays_in_place(w) and inside_screen()
-        assert w.fs_overlay.repairs["refit"] == before + 5
-        assert "fitted to the screen again 5" in w.fs_overlay.summary() or before
+        assert w.fs_overlay.repairs["refit"] == before + len(sizes) + 1
+        assert f"fitted to the screen again {before + len(sizes) + 1}" in w.fs_overlay.summary()
         # Nothing to repair when the window already covers the screen.
         w._on_fs_activity()
-        assert w.fs_overlay.repairs["refit"] == before + 5
+        assert w.fs_overlay.repairs["refit"] == before + len(sizes) + 1
     finally:
         monkeypatch.undo()
         w._toggle_fullscreen()
