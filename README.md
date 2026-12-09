@@ -17,7 +17,9 @@ and no accounts, ads or tracking.
 
 ![ALMP 8.2 start screen in fullscreen on a big screen or TV](images/screenshot-v8.2-fullscreen.png)
 
-**Version:** 8.7.0 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+**Version:** 8.7.1 &nbsp;|&nbsp; **Author:** Alexander Bediako &nbsp;|&nbsp; **Licence:** [GPL-3.0-or-later](LICENSE)
+
+**New in 8.7.1:** fullscreen fix for TVs behind an AV receiver: when the picture re-syncs and Windows changes the screen's size or scale, the fullscreen window fills the screen again, so the playlist and the control bar are no longer pushed off the edges. See the [release notes](docs/release-notes/v8.7.1.md).
 
 **New in 8.7.0:** covers and tags load in the background, so a sleeping hard disk, USB stick or network share no longer freezes the window at a track change; a second ALMP copy (for example on a USB stick) no longer takes over your right-click entries; a smaller Windows download (Pillow and Python's TLS modules left out) and a recorded build (`BUILD-INFO.txt`). See the [release notes](docs/release-notes/v8.7.0.md).
 
@@ -168,8 +170,8 @@ and it is not a commercial product.
 > Only download ALMP from this repository's [Releases](../../releases) page. Then click **More info** and **Run anyway**.
 >
 > **Check your download first (recommended).** Each release page lists the zip's SHA-256 checksum. In the Downloads folder,
-> open PowerShell and run `Get-FileHash .\ALMP-v8.7.0-Portable.zip -Algorithm SHA256`
-> (or in Command Prompt: `certutil -hashfile ALMP-v8.7.0-Portable.zip SHA256`).
+> open PowerShell and run `Get-FileHash .\ALMP-v8.7.1-Portable.zip -Algorithm SHA256`
+> (or in Command Prompt: `certutil -hashfile ALMP-v8.7.1-Portable.zip SHA256`).
 > The long code it prints must match the release page exactly (capital or small letters do not matter). If it does not match,
 > do not run the file. See [SIGNING.md](SIGNING.md) for why ALMP is not signed yet.
 
@@ -275,6 +277,12 @@ Not measured yet: USB sticks and network shares (the drive's speed limits those)
 | Natural sort of 250,000 by name (background thread) + applying it | 2.7 s + 31 ms | 2.7 s + 39 ms |
 | Memory growth of the list data: 100,000 / 250,000 entries | 34 / 59 MB | 28 / 59 MB (run 41499999014) |
 | Whole window after scanning 100,000 files (process memory) | 127 -> 159 MB | 107 -> 141 MB (run 41499999014) |
+
+**Separate measurement, not comparable with the table above (Alexander's own PC, 2026-12-08):** ALMP 8.7.0 run
+from source (not the built ALMP.exe), Windows 11, 4 logical cores, Python 3.15.2, Qt 6.12.0, offscreen window,
+mpv replaced by a stand-in, `tools/bench_playlist.py` with a real folder scan from disk. The longest window-thread
+stall was **44.1 ms while loading 250,000 files** (30.7-40.8 ms at 100,000 in three runs), with **no tick over
+50 ms** in any run. The CI rows above stay as they are: other hardware, another Python and older code.
 
 Why a table and not a list: with the same model, Qt's `QListView` needed a median of 115 ms (Linux) / 112 ms
 (Windows) to add 5,000 rows to a 100,000-row list because it re-positions every row; the one-column table that

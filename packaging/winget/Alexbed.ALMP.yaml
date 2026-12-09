@@ -1,4 +1,4 @@
-# DRAFT winget manifest (singleton format) for ALMP 8.7.0 - NOT submitted.
+# DRAFT winget manifest (singleton format) for ALMP 8.7.1 - NOT submitted.
 # Before submitting to https://github.com/microsoft/winget-pkgs:
 #   1. Replace InstallerUrl with the real release asset URL of the zip you published.
 #   2. Replace InstallerSha256 with that exact zip's SHA-256 (from the Actions run summary).
@@ -8,7 +8,7 @@
 #      defaultLocale files); `wingetcreate new <url>` can generate those from this information.
 # See packaging/README.md.
 PackageIdentifier: Alexbed.ALMP
-PackageVersion: 8.7.0
+PackageVersion: 8.7.1
 PackageLocale: en-US
 Publisher: Alexander Bediako
 PublisherUrl: https://github.com/alexbedca
@@ -31,15 +31,15 @@ Tags:
   - accessibility
   - portable
   - offline
-ReleaseNotesUrl: https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/tag/v8.7.0
+ReleaseNotesUrl: https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/tag/v8.7.1
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
-  - RelativeFilePath: ALMP-v8.7.0-Portable\ALMP.exe
+  - RelativeFilePath: ALMP-v8.7.1-Portable\ALMP.exe
     PortableCommandAlias: almp
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/download/v8.7.0/ALMP-v8.7.0-Portable.zip
-    InstallerSha256: 6E01BBE55A1A259A01A25CB1F69FAA15BB1547A0D69E09DC6F64057FB829C50A
+    InstallerUrl: https://github.com/alexbedca/Alexbed-Light-Media-Player/releases/download/v8.7.1/ALMP-v8.7.1-Portable.zip
+    InstallerSha256: A3BEA221FA5CAAB6A06D977B353EDBE3F3204DAC78B6EDC54F925FADF2BB7D0E
 ManifestType: singleton
 ManifestVersion: 1.6.0

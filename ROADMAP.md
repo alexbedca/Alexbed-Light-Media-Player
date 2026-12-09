@@ -18,7 +18,11 @@ Plans can change - open an issue or a discussion if something matters to you.
 - [ ] Narrator check of the main buttons in the release checklist
 - [ ] README.txt (the guide inside the zip) checked against README.md for every release
 
-## v8.7.0 (built and tested 2026-12-08, release pending) - a sturdier inside
+## v8.7.1 (released 2026-12-09) - fullscreen fix for TVs behind an AV receiver
+- [x] After an HDMI re-sync Windows changed the TV's scale and the fullscreen window kept its old size (drawer as a
+      thin strip, bar below the screen): the window is fitted to its screen again (Windows only); TV-tested
+
+## v8.7.0 (released 2026-12-08) - a sturdier inside
 - [x] Cover, sound format and tags read in the background, once per song (almp/trackinfo.py): no freeze at a
       track change on a sleeping disk, USB stick or network share
 - [x] A second ALMP copy no longer takes over the right-click entries, startup and Start-menu shortcuts

@@ -19,6 +19,7 @@ most twice a second, the drawer remembered across fullscreen (the window saves i
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from collections import Counter
 
@@ -30,6 +31,9 @@ log = logging.getLogger("almp")
 
 OFF, HIDDEN, SHOWN = "off", "hidden", "shown"
 CHECK_EVERY_S = 0.5          # native place check and re-raise: at most twice a second while the mouse moves
+# 8.7.1: Windows keeps a fullscreen window at its old size when the screen's size or scale changes under it
+# (TV PC, 2026-12-09); ALMP then makes it fill the screen again. Window managers on Linux do that themselves.
+FIT_TO_SCREEN = sys.platform == "win32"
 
 REPAIR_NAMES = (
     ("not_in_place", "not in place"),
@@ -38,6 +42,7 @@ REPAIR_NAMES = (
     ("display_change", "rebuilt after a display change"),
     ("relaid", "laid out again"),
     ("did_not_appear", "did not appear"),
+    ("refit", "fitted to the screen again"),
 )
 
 
@@ -195,18 +200,46 @@ class FullscreenOverlay:
         w = self.w
         if not w._is_fullscreen or self.bar.parent() is not w:
             return
-        log.info("Display changed while in fullscreen (%dx%d); controls are shown fresh on the next mouse move",
-                 w.width(), w.height())
+        screen = w.screen()
+        sg = screen.geometry() if screen is not None else None
+        log.info("Display changed while in fullscreen (%dx%d, screen %s, scale %.2f); controls are shown fresh "
+                 "on the next mouse move", w.width(), w.height(),
+                 f"{sg.width()}x{sg.height()}" if sg is not None else "?", w.devicePixelRatioF())
         # 8.6.3 (TV PC log, 2026-12-04): after the receiver re-synced the picture (1600x900 -> 853x640 and
         # back), the drawer's own window stayed off its place while Qt thought all was fine; leaving and
         # entering fullscreen fixed it. Do that rebuild here.
         self.repairs["display_change"] += 1
+        self.fit_to_screen()
         self.rebuild()
         self.bar.hide()
         self.drawer.hide()
         self.state = HIDDEN
         w.fullscreen_title_label.hide()
         self.layout()
+
+    def fit_to_screen(self):
+        """8.7.1: make the fullscreen window cover its screen again. True when it had to be changed.
+
+        TV PC (2026-12-09): the receiver re-synced the picture and Windows changed the TV's scale (window
+        1600x900 at 120% <-> 683x512 at 150%), but the fullscreen window kept its old size in the new scale:
+        it was bigger than the screen, so the playlist drawer showed only a thin strip at the right edge and
+        the control bar lay below the bottom edge, out of sight."""
+        w = self.w
+        if not FIT_TO_SCREEN or not w._is_fullscreen:
+            return False
+        try:
+            screen = w.screen()
+            want = screen.geometry() if screen is not None else None
+        except RuntimeError:
+            return False
+        if want is None or not want.isValid() or w.geometry() == want:
+            return False
+        log.warning("Fullscreen window was %dx%d at %d,%d on a %dx%d screen (scale %.2f); fitted it to the screen",
+                    w.width(), w.height(), w.x(), w.y(), want.width(), want.height(), w.devicePixelRatioF())
+        self.repairs["refit"] += 1
+        w.setGeometry(want)
+        w._apply_tv_mode()            # TV size of the bar and drawer follows the screen's new size
+        return True
 
     # ------------------------------------------------------------------ show / hide
     def show(self):
@@ -225,6 +258,7 @@ class FullscreenOverlay:
                 self.drawer.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         if bar.parent() is not w:
             return
+        refit = self.fit_to_screen()   # 8.7.1: also when Windows changed the size after the display check ran
         wanted = self.drawer_wanted
         newly = (not bar.isVisible()) or (wanted != self.drawer.isVisible())
         if wanted:
@@ -257,7 +291,7 @@ class FullscreenOverlay:
                 finally:
                     self.rebuilding = False
                 return
-        if newly or stale or not self.geometry_ok():
+        if newly or stale or refit or not self.geometry_ok():
             if not newly:
                 log.info("Fullscreen controls were out of place; laid out again")
                 self.repairs["relaid"] += 1

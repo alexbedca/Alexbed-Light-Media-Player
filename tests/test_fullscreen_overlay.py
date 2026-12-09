@@ -165,3 +165,81 @@ def test_fullscreen_overlay_state_is_declared(qapp, window):  # noqa: F811
         w._toggle_fullscreen()
     qapp.processEvents()
     assert ov.state == "off" and w.control_panel_widget.parent() is not w
+
+
+def test_fullscreen_window_fits_screen_after_scale_change(qapp, window, monkeypatch):  # noqa: F811
+    # 8.7.1 (TV PC, 2026-12-09): the AV receiver re-synced the picture and Windows changed the TV's size and
+    # scale (1600x900 <-> 683x512) under the fullscreen window, which kept its old size: the drawer showed only
+    # a thin strip at the right edge and the control bar lay below the screen. The window must cover the
+    # screen again (small screen, then back to full size) and the controls must sit inside it.
+    from PyQt6.QtCore import QRect, QSizeF
+
+    from almp import fullscreen
+    monkeypatch.setattr(fullscreen, "FIT_TO_SCREEN", True)
+    w = window
+    w.show()
+    w._toggle_fullscreen()
+    try:
+        if not w._fs_drawer_wanted:
+            w._toggle_fs_playlist()
+        for _ in range(5):
+            qapp.processEvents()
+        real_screen = w.screen()
+
+        class Screen:                      # the TV as Windows reports it after a re-sync
+            rect = QRect(0, 0, 1600, 900)
+
+            def geometry(self):
+                return self.rect
+
+            def physicalSize(self):
+                return QSizeF(1210, 680)
+
+            def __getattr__(self, name):
+                return getattr(real_screen, name)
+
+        tv = Screen()
+        monkeypatch.setattr(w, "screen", lambda: tv)
+
+        def inside_screen():
+            r = tv.rect
+            bar, dr = w.control_panel_widget.geometry(), w.right_panel.geometry()
+            return (w.geometry() == r and bar.bottom() + 1 == r.height() and dr.right() + 1 == r.width()
+                    and bar.width() + dr.width() == r.width())
+
+        before = w.fs_overlay.repairs["refit"]
+        # His steps (8-9 Dec): paused in fullscreen, TV and receiver switched off -> the small mode overnight
+        # (a mouse move there too), then switched on: six quick re-syncs ending at full size (log 16:51).
+        sizes = ((683, 512), (1600, 900), (683, 512), (1600, 900), (683, 512), (1600, 900), (853, 640), (1600, 900))
+        for n, size in enumerate(sizes):
+            tv.rect = QRect(0, 0, *size)   # the window still has the size of the previous screen
+            w._after_display_change()
+            if n == 0:                     # overnight in the small mode: the mouse moved once
+                w._fs_key_time = 0
+                w._on_fs_activity()
+            for _ in range(3):
+                qapp.processEvents()
+            w._fs_key_time = 0
+            w._on_fs_activity()
+            qapp.processEvents()
+            assert w.size().width() == size[0] and w.size().height() == size[1], size
+            # At 683 px the TV-size drawer (its button row) needs more room than there is, so it is only
+            # checked at full size; the receiver shows the small picture for a second or two.
+            assert size[0] < 1280 or (_overlays_in_place(w) and inside_screen()), size
+        assert w.fs_overlay.repairs["refit"] == before + len(sizes)
+        # Windows changed the scale after the display check ran: the next mouse move fits it too.
+        tv.rect = QRect(0, 0, 1280, 720)
+        w._fs_key_time = 0
+        w._on_fs_activity()
+        qapp.processEvents()
+        assert _overlays_in_place(w) and inside_screen()
+        assert w.fs_overlay.repairs["refit"] == before + len(sizes) + 1
+        assert f"fitted to the screen again {before + len(sizes) + 1}" in w.fs_overlay.summary()
+        # Nothing to repair when the window already covers the screen.
+        w._on_fs_activity()
+        assert w.fs_overlay.repairs["refit"] == before + len(sizes) + 1
+    finally:
+        monkeypatch.undo()
+        w._toggle_fullscreen()
+    qapp.processEvents()
+    assert not w._is_fullscreen
